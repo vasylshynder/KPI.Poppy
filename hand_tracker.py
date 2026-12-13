@@ -173,6 +173,9 @@ MIN_VISIBILITY = 0.5   # нижче цього вважаємо, що точку
 FLEX_DEADZONE = 20     # підняття менше цього кута — це шум моделі, а не рух
 ABDUCT_DEADZONE = 20   # відведення менше цього кута — теж шум
 ELBOW_DEADZONE = 25    # згин ліктя менше цього кута — теж шум
+CAL_DEADZONE = 8       # після калібрування нуль уже віднято, лишається лише дрібний шум
+DEPTH_TRUST = 0.5      # наскільки вірити глибині (відстань до камери) від MediaPipe: 1 = повністю.
+                       # Глибина з однієї камери шумна і "переводить" рухи вбік у рухи вперед.
 FRAME_MARGIN = 0.02    # точка ближче до краю кадру, ніж це, вважається поза кадром
 ANGLE_SMOOTH_N = 5     # скільки останніх кадрів усереднювати (медіана)
 
@@ -344,19 +347,30 @@ class Calibrator:
     def _finish(self):
         names = {"Left": "ліва", "Right": "права"}
         tpose = self._medians()
-        saved = []
+        saved, bad = [], []
         for label in ("Left", "Right"):
             if label in self._rest and label in tpose:
                 rf, ra, re_ = self._rest[label]
                 _, ta, _ = tpose[label]
+                if re_ > 35 or rf > 35 or ta - ra < 40:
+                    bad.append(f"{names[label]}: руки вниз лікоть {re_:.0f}°, "
+                               f"вперед {rf:.0f}°; T-поза вбік {ta:.0f}°")
+                    continue
                 CALIB[label] = {"flex_rest": float(rf), "abduct_rest": float(ra),
                                 "elbow_rest": float(re_), "abduct_t": float(ta)}
                 saved.append(names[label])
         self.stage = "idle"
         self._done_t = time.time()
+        if bad:
+            print("\nКалібрування відхилено (схоже, ви не стояли в позі):\n  " + "\n  ".join(bad))
         if saved:
             save_calib()
             self.text = f"Калібрування збережено ({', '.join(saved)})"
+            if bad:
+                self.text += "; частину відхилено, див. термінал"
+        elif bad:
+            self.text = ("Калібрування відхилено: стійте рівно, руки прямо вниз, потім рівна "
+                         "T-поза. Запустіть з --calibrate ще раз")
         else:
             self.text = "Калібрування не вдалося: тіло не видно. Запустіть з --calibrate ще раз"
 
@@ -396,19 +410,28 @@ def analyze_pose(pose, apply_cal=True):
       elbow    — згин ліктя:          0 = рука пряма, 90 = зігнута під прямим кутом;
       elbow_px — де лікоть у кадрі (для малювання).
     """
-    w, vis = pose["world"], pose["vis"]
+    w, vis = pose["world"].copy(), pose["vis"]
+    w[:, 2] *= DEPTH_TRUST     # приглушуємо ненадійну глибину
     names = {"Left": "Right", "Right": "Left"} if SWAP_POSE else {"Left": "Left", "Right": "Right"}
 
     sh_mid = (w[11] + w[12]) / 2
     hip_mid = (w[23] + w[24]) / 2
-    down = _unit(hip_mid - sh_mid)                       # вниз уздовж тулуба
     across = _unit(w[11] - w[12])
+    hips_ok = all(_point_ok(pose, i) for i in (23, 24))
+    if hips_ok:
+        down = _unit(hip_mid - sh_mid)                   # вниз уздовж тулуба
+    else:
+        # Стегна поза кадром: вважаємо, що людина стоїть рівно, і беремо вертикаль
+        # (у світових координатах MediaPipe вісь y дивиться вниз)
+        v = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        down = _unit(v - np.dot(v, across) * across)
     fwd = _unit(np.cross(down, across))                  # вперед від грудей
     if np.dot(w[P_NOSE] - sh_mid, fwd) < 0:              # ніс має бути попереду
         fwd = -fwd
 
-    # Тулуб — опора для всіх кутів. Без обох плечей і стегон у кадрі кути вигадані.
-    torso_ok = all(_point_ok(pose, i) for i in (11, 12, 23, 24))
+    # Тулуб — опора для всіх кутів. Обидва плечі мають бути в кадрі;
+    # стегна бажані, але без них використовуємо вертикаль (див. вище).
+    torso_ok = all(_point_ok(pose, i) for i in (11, 12))
 
     out = {}
     for person_side, mp_side in names.items():
@@ -422,23 +445,33 @@ def analyze_pose(pose, apply_cal=True):
         phi = math.atan2(float(np.dot(upper, outward)), float(np.dot(upper, fwd)))
         flex = elev * max(0.0, math.cos(phi))
         abduct = elev * max(0.0, math.sin(phi))
+        # Біля вертикалі напрямок "вперед/вбік" стає невизначеним (рука дивиться
+        # вгору), тож від 140° до 175° плавно переводимо все в підняття вгору.
+        if elev > 140:
+            t = min(1.0, (elev - 140.0) / 35.0)
+            flex = flex * (1 - t) + elev * t
+            abduct = min(abduct, 90.0) * (1 - t)
         elbow = 180.0 - angle_at(w[s], w[e], w[wr])
+        elbow_raw = elbow
 
         # apply_cal=False -> сирі кути (для калібрування), без поправок
         if apply_cal:
-            if person_side in CALIB:
+            calibrated = person_side in CALIB
+            if calibrated:
                 flex, abduct, elbow = _apply_cal(person_side, flex, abduct, elbow)
             # Зап'ястя нижче стегон — рука опущена і пряма, що б не показав шум моделі
-            if float(np.dot(w[wr] - hip_mid, down)) > 0:
+            if hips_ok and float(np.dot(w[wr] - hip_mid, down)) > 0:
                 flex = abduct = elbow = 0.0
-            flex = _deadzone(flex, FLEX_DEADZONE, 180.0)
-            abduct = _deadzone(abduct, ABDUCT_DEADZONE, 90.0)
-            elbow = _deadzone(elbow, ELBOW_DEADZONE, 150.0)
+            flex = _deadzone(flex, CAL_DEADZONE if calibrated else FLEX_DEADZONE)
+            abduct = _deadzone(abduct, CAL_DEADZONE if calibrated else ABDUCT_DEADZONE)
+            elbow = _deadzone(elbow, CAL_DEADZONE if calibrated else ELBOW_DEADZONE)
         out[person_side] = {
             "visible": visible,
             "flex": round(flex, 1),
             "abduct": round(abduct, 1),
             "elbow": round(elbow, 1),
+            "elbow_raw": round(elbow_raw, 1),
+            "hips": hips_ok,
             "elbow_px": (float(pose["img"][e, 0]), float(pose["img"][e, 1])),
         }
     return out
@@ -517,6 +550,7 @@ SEND_EVERY = 0.05      # не частіше ніж раз на 50 мс надс
 MIN_STEP = 2.0         # не надсилати зміни менші за 2°
 MOVE_TIME = 1.0        # тривалість плавних рухів (default), сек
 NO_HANDS_TIME = 1.0    # скільки секунд без рук/тіла до переходу в default
+ARM_HOLD_MAX = 2.0     # скільки секунд тримати невидиму руку; потім вона плавно опускається
 
 ARM_MOTORS = ("shoulder_y", "shoulder_x", "elbow_y")
 
@@ -527,6 +561,7 @@ _smooth = {}           # згладжені кути для режиму пов�
 _hist = {}             # останні цілі для кожного мотора (для медіани)
 _last_sent = {}        # останній надісланий кут для кожного мотора
 _last_send_t = 0.0
+_arm_seen_t = {}       # сторона Poppy ('l'/'r') -> коли востаннє бачили відповідну руку
 
 
 def _clamp(v, lo, hi):
@@ -610,15 +645,23 @@ def follow_arms(hands_data, pose_data, now):
             seen.add(side)
             sources.append(f"{name_ua}: кисть")
         else:
-            sources.append(f"{name_ua}: не видно, тримаю")
+            held_for = now - _arm_seen_t.get(side, now)
+            sources.append(f"{name_ua}: не видно, " +
+                           ("опускаю" if held_for > ARM_HOLD_MAX else "тримаю"))
 
-    # Рука не видна -> її мотори стоять на місці (не повертаються в default)
+    # Рука не видна: спершу тримаємо її на місці ARM_HOLD_MAX с,
+    # потім плавно опускаємо в default (щоб не залишалась піднятою назавжди)
     for side in ("l", "r"):
         if side in seen:
+            _arm_seen_t[side] = now
             continue
+        lowering = now - _arm_seen_t.get(side, now) > ARM_HOLD_MAX
         for joint in ARM_MOTORS:
             name = f"{side}_{joint}"
-            targets[name] = _smooth.get(name, _last_sent.get(name, DEFAULT_POSE[name]))
+            if lowering:
+                targets[name] = DEFAULT_POSE[name]
+            else:
+                targets[name] = _smooth.get(name, _last_sent.get(name, DEFAULT_POSE[name]))
             held.add(name)
             _hist.pop(name, None)      # стара історія не змішається з новими кутами
 
@@ -684,13 +727,16 @@ def print_terminal(hands_data, fps, clear, pose_data=None, note=None):
             side = "Ліва " if label == "Left" else "Права"
             if a["visible"]:
                 lines.append(f"  {side} рука (тіло): вперед {a['flex']:5.1f}°  "
-                             f"вбік {a['abduct']:5.1f}°  лікоть {a['elbow']:5.1f}°")
+                             f"вбік {a['abduct']:5.1f}°  лікоть {a['elbow']:5.1f}° "
+                             f"(сирий {a['elbow_raw']:5.1f}°)")
             else:
                 lines.append(f"  {side} рука (тіло): не видно плеча/ліктя/зап'ястя")
     else:
         lines.append("  Тіло не знайдено (відійдіть, щоб було видно плечі й лікті)")
+    if pose_data and not pose_data["Left"]["hips"]:
+        lines.append("  (стегна поза кадром: кути рахуються від вертикалі)")
     if pose_data and not any(a["visible"] for a in pose_data.values()):
-        lines.append("  ! Відійдіть від камери: мають бути видні обидва плечі й стегна")
+        lines.append("  ! Руки поза кадром: мають бути видні обидва плечі, лікті й зап'ястя")
     if not hands_data:
         lines.append("  Кисті не знайдено.")
     for h in hands_data:
@@ -719,7 +765,7 @@ def draw_pose(frame, pose, pose_data):
             continue
         ex, ey = int(arm["elbow_px"][0] * w_img), int(arm["elbow_px"][1] * h_img)
         cv2.circle(frame, (ex, ey), 7, (0, 165, 255), -1)
-        t = f"{label[0]} elbow {arm['elbow']:.0f}"
+        t = f"{label[0]} elbow {arm['elbow']:.0f} (raw {arm['elbow_raw']:.0f})"
         cv2.putText(frame, t, (ex + 10, ey), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 4)
         cv2.putText(frame, t, (ex + 10, ey), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 165, 255), 1)
 
@@ -736,6 +782,22 @@ def draw_overlay(frame, hands_raw, hands_data, fps):
 
     cv2.putText(frame, f"FPS {fps:.0f}   q/Esc - exit", (10, 25),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+    draw_motors(frame)
+
+
+def draw_motors(frame):
+    """Кути, які зараз надіслано моторам Poppy (лівий нижній кут вікна)."""
+    h_img = frame.shape[0]
+    rows = []
+    for side, name in (("l", "Poppy L"), ("r", "Poppy R")):
+        vals = [_last_sent.get(f"{side}_{j}") for j in ARM_MOTORS]
+        txt = "  ".join(f"{lbl} {v:+5.0f}" if v is not None else f"{lbl}   --"
+                        for lbl, v in zip(("sh_y", "sh_x", "elb"), vals))
+        rows.append(f"{name}: {txt}")
+    for k, t in enumerate(rows):
+        y = h_img - 15 - (len(rows) - 1 - k) * 26
+        cv2.putText(frame, t, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 4)
+        cv2.putText(frame, t, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 1)
 
 
 # ----------------------------------------------------------------------------
@@ -779,6 +841,8 @@ def main():
                     help="не шукати тіло (лікті); руки Poppy — лише за кистю")
     ap.add_argument("--calibrate", action="store_true",
                     help="пройти калібрування (руки вниз, потім T-поза)")
+    ap.add_argument("--backend", choices=["auto", "dshow", "msmf"], default="auto",
+                    help="як Windows відкриває камеру; для камери телефона спробуйте dshow")
     ap.add_argument("--no-robot", action="store_true",
                     help="не підключатися до Poppy/V-REP (перевірка камери)")
     args = ap.parse_args()
@@ -788,7 +852,8 @@ def main():
         from poppy_humanoid import PoppyHumanoid
         poppy = PoppyHumanoid(simulator='vrep', scene='keep-existing')
 
-    cap = cv2.VideoCapture(args.camera)
+    api = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}[args.backend]
+    cap = cv2.VideoCapture(args.camera, api)
     if not cap.isOpened():
         sys.exit(f"Не вдалося відкрити камеру {args.camera}")
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
@@ -800,6 +865,10 @@ def main():
     calibrator = Calibrator()
     if pose_detector is not None and (args.calibrate or not load_calib()):
         calibrator.start()
+    elif CALIB:
+        for lbl, c in CALIB.items():
+            print(f"Калібрування {lbl}: нуль ліктя {c['elbow_rest']:.0f}°, "
+                  f"нуль вперед {c['flex_rest']:.0f}°, T-поза вбік {c['abduct_t']:.0f}°")
     print(f"MediaPipe режим: {detector.mode}. Старт...")
 
     fps, last_t, last_print = 0.0, time.time(), 0.0
