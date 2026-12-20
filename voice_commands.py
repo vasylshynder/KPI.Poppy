@@ -47,7 +47,7 @@ SAMPLE_RATE = 16000
 
 # Команда -> фрази, які її викликають. Короткі й несхожі між собою слова
 # розпізнаються найнадійніше. Можна додавати свої варіанти.
-COMMANDS = {
+COMMANDS_UK = {
     "stop":      ["стоп", "стій", "зупинись"],
     "start":     ["старт", "почати", "поїхали"],
     "calibrate": ["калібрування"],
@@ -63,6 +63,7 @@ COMMANDS_EN = {
     "wave":      ["wave", "hello"],
     "arms_up":   ["arms up", "raise"],
 }
+COMMANDS = COMMANDS_UK   # активний словник; перемикається в set_language()
 COMMAND_UA = {
     "stop": "СТОП — заморозити Poppy",
     "start": "СТАРТ — повторювати рухи",
@@ -92,8 +93,7 @@ def set_language(lang):
     """Перемикає словник команд і модель: 'uk' або 'en'."""
     global COMMANDS, MODEL_NAME
     MODEL_NAME = MODELS[lang]
-    if lang == "en":
-        COMMANDS = COMMANDS_EN
+    COMMANDS = COMMANDS_EN if lang == "en" else COMMANDS_UK
 
 
 def ensure_model(path):
