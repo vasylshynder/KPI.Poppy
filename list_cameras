@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""
+list_cameras.py — перебирає камери 0..5 трьома способами відкриття і показує,
+яка з них дає справжню картинку, а не порожній (зелений/чорний) кадр.
+
+Запуск (з папки software):
+    .\\.venv\\Scripts\\python.exe list_cameras.py
+"""
+import cv2
+
+BACKENDS = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}
+
+found = []
+for name, api in BACKENDS.items():
+    for idx in range(6):
+        cap = cv2.VideoCapture(idx, api)
+        if not cap.isOpened():
+            cap.release()
+            continue
+        frame = None
+        for _ in range(10):              # перші кадри часто порожні
+            ok, f = cap.read()
+            if ok:
+                frame = f
+        cap.release()
+        if frame is None:
+            print(f"камера {idx}, {name:5s}: відкривається, але кадрів немає")
+            continue
+        h, w = frame.shape[:2]
+        spread = float(frame.std())      # майже 0 = однотонний (зелений/чорний) кадр
+        if spread < 5:
+            print(f"камера {idx}, {name:5s}: {w}x{h}, ПОРОЖНІЙ кадр (однотонний)")
+        else:
+            print(f"камера {idx}, {name:5s}: {w}x{h}, картинка Є")
+            found.append((idx, name, frame))
+
+print()
+if not found:
+    print("Жодна камера не дала картинки. Перевірте, що програма на телефоні й на ПК")
+    print("показує живе відео і що камеру не займає інша програма.")
+else:
+    print("Робочі варіанти (запускайте hand_tracker.py з такими параметрами):")
+    for idx, name, frame in found:
+        print(f"  --camera {idx} --backend {name}")
+    print("\nПокажу кадр з кожної робочої камери. Натисніть будь-яку клавішу, щоб перейти далі.")
+    for idx, name, frame in found:
+        cv2.imshow(f"camera {idx} ({name})", frame)
+        cv2.waitKey(0)
+        cv2.destroyAllWindows()

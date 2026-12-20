@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Проганяє записи через логіку hand_tracker.py (файл не змінюється).
+  python replay.py                 # усі варіанти абляції -> results.csv, без V-REP
+  python replay.py --robot         # лише повна система, з V-REP -> results_robot.csv
+Покладіть поруч із hand_tracker.py."""
+import argparse, csv, glob, json, os, re, time as real_time
+import cv2
+import numpy as np
+import hand_tracker as ht
+
+class Clock:                      # hand_tracker бачить час запису, а не поточний
+    now = 0.0
+    def time(self):
+        return self.now
+clock = Clock()
+ht.time = clock
+
+VARIANTS = {
+    "full": {},
+    "no_depth": {"DEPTH_TRUST": 1.0},
+    "no_calib": {},
+    "no_median": {"ANGLE_SMOOTH_N": 1},
+    "no_deadzone": {"FLEX_DEADZONE": 0, "ABDUCT_DEADZONE": 0,
+                    "ELBOW_DEADZONE": 0, "CAL_DEADZONE": 0},
+    "k0.5": {"SMOOTH": 0.5}, "k0.7": {"SMOOTH": 0.7}, "k1.0": {"SMOOTH": 1.0},
+}
+DEFAULTS = {k: getattr(ht, k) for v in VARIANTS.values() for k in v}
+JOINTS = ("shoulder_y", "shoulder_x", "elbow_y")
+
+def detect(name, live_fps):
+    """MediaPipe по відео; результат кешується, щоб не рахувати вдруге."""
+    cache = name + "_raw.npy"
+    if os.path.exists(cache):
+        return np.load(cache, allow_pickle=True).tolist()
+    with open(name + "_time.csv") as f:
+        times = [float(r["t"]) for r in csv.DictReader(f)]
+    pose_det, hand_det = None, None
+    cap = cv2.VideoCapture(name + ".avi")
+    frames, due = [], 0.0
+    for i, t in enumerate(times):
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if t < due:                 # жива програма встигає лише ~21 кадр/с
+            continue
+        due = max(due + 1.0 / live_fps, t)
+        if pose_det is None:
+            clock.now = 0.0
+            pose_det, hand_det = ht.PoseDetector(), ht.HandDetector()
+        clock.now = t
+        frame = cv2.flip(frame, 1)  # як у hand_tracker.py
+        frames.append({"frame": i, "t": t, "pose": pose_det.process(frame),
+                       "hands": hand_det.process(frame)})
+    if pose_det:
+        pose_det.close(); hand_det.close()
+    np.save(cache, np.array(frames, dtype=object), allow_pickle=True)
+    with open(name + "_landmarks.csv", "w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(["frame", "t", "point", "x", "y", "z", "wx", "wy", "wz", "visibility"])
+        for fr in frames:
+            p = fr["pose"]
+            if p is None:
+                out.writerow([fr["frame"], fr["t"]])
+                continue
+            for j in range(33):
+                out.writerow([fr["frame"], fr["t"], j, *p["img"][j], *p["world"][j], p["vis"][j]])
+    return frames
+
+def calibration(folder, live_fps):
+    """Калібрування учасника з записів calib_rest і calib_t."""
+    med = {}
+    for stage in ("calib_rest", "calib_t"):
+        rows = {"Left": [], "Right": []}
+        for fr in detect(os.path.join(folder, stage + "_r1"), live_fps):
+            if fr["pose"] is None:
+                continue
+            raw = ht.analyze_pose(fr["pose"], apply_cal=False)
+            for side, a in raw.items():
+                if a["visible"]:
+                    rows[side].append((a["flex"], a["abduct"], a["elbow"]))
+        med[stage] = {s: np.median(v, axis=0) for s, v in rows.items() if v}
+    calib = {}
+    for side, (rf, ra, re_) in med["calib_rest"].items():
+        if side not in med["calib_t"]:
+            continue
+        ta = med["calib_t"][side][1]
+        if re_ > 35 or rf > 35 or ta - ra < 40:      # ті самі перевірки, що в програмі
+            print(f"  УВАГА: калібрування {side} відхилено у {folder}")
+            continue
+        calib[side] = {"flex_rest": float(rf), "abduct_rest": float(ra),
+                       "elbow_rest": float(re_), "abduct_t": float(ta)}
+    with open(os.path.join(folder, "calib.json"), "w") as f:
+        json.dump(calib, f, indent=2)
+    return calib
+
+def reset():
+    for d in (ht._smooth, ht._hist, ht._last_sent, ht._arm_seen_t, ht._last_hands):
+        d.clear()
+    ht._mode, ht._last_seen, ht._last_send_t = None, 0.0, 0.0
+
+def reference(pose):
+    """Номінальний еталон з назви пози (замініть на виміряний з фото)."""
+    m = re.match(r"(front|side|elbow)(\d+)", pose)
+    ref = {"front": 0, "side": 0, "elbow": 0}
+    if m:
+        ref[m[1]] = int(m[2])
+    return [ref["front"], ref["side"], ref["elbow"]]
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", default="data")
+    ap.add_argument("--fps", type=float, default=21.0, help="FPS живої програми")
+    ap.add_argument("--robot", action="store_true")
+    a = ap.parse_args()
+    if a.robot:
+        from poppy_humanoid import PoppyHumanoid
+        ht.poppy = PoppyHumanoid(simulator="vrep", scene="keep-existing")
+    names = sorted(p[:-4] for p in glob.glob(os.path.join(a.data, "*", "*", "*.avi")))
+    calibs = {}
+    out_name = "results_robot.csv" if a.robot else "results.csv"
+    with open(out_name, "w", newline="", encoding="utf-8") as f:
+        out = csv.writer(f)
+        out.writerow(["variant", "person", "condition", "pose", "rep", "frame", "t", "side",
+                      "visible", "ref_flex", "ref_abduct", "ref_elbow",
+                      "raw_flex", "raw_abduct", "raw_elbow", "flex", "abduct", "elbow",
+                      *["cmd_" + j for j in JOINTS], *["present_" + j for j in JOINTS]])
+        for name in names:
+            folder, rec = os.path.split(name)
+            pose, rep = rec.rsplit("_r", 1)
+            if pose.startswith("calib"):
+                continue
+            person, condition = os.path.normpath(folder).split(os.sep)[-2:]
+            if folder not in calibs:
+                calibs[folder] = calibration(folder, a.fps)
+            frames = detect(name, a.fps)
+            print(name, len(frames))
+            for variant, changes in VARIANTS.items():
+                if a.robot and variant != "full":
+                    continue
+                for k, v in DEFAULTS.items():
+                    setattr(ht, k, changes.get(k, v))
+                ht.CALIB.clear()
+                if variant != "no_calib":
+                    ht.CALIB.update(calibs[folder])
+                reset()
+                if a.robot:
+                    for motor, pos in ht.DEFAULT_POSE.items():
+                        getattr(ht.poppy, motor).goto_position(pos, 1.0, wait=False)
+                    real_time.sleep(1.5)
+                start = real_time.perf_counter()
+                for fr in frames:
+                    if a.robot:          # відтворюємо в реальному часі
+                        real_time.sleep(max(0, fr["t"] - (real_time.perf_counter() - start)))
+                    clock.now = 1000.0 + fr["t"]
+                    p = fr["pose"]
+                    data = ht.analyze_pose(p) if p is not None else None
+                    raw = ht.analyze_pose(p, apply_cal=False) if p is not None else None
+                    hands = [{"label": h["label"],
+                              "wrist": (float(h["points"][0, 0]), float(h["points"][0, 1]))}
+                             for h in fr["hands"]]
+                    ht.on_frame(ht.hold_hands(hands, clock.now), data)
+                    for side in ("Left", "Right"):
+                        m = ht._arm_side(side)
+                        r, d = (raw or {}).get(side), (data or {}).get(side)
+                        out.writerow([variant, person, condition, pose, rep, fr["frame"], fr["t"],
+                            side, int(bool(d and d["visible"])), *reference(pose),
+                            *([r["flex"], r["abduct"], r["elbow"]] if r else ["", "", ""]),
+                            *([d["flex"], d["abduct"], d["elbow"]] if d else ["", "", ""]),
+                            *[ht._last_sent.get(f"{m}_{j}", "") for j in JOINTS],
+                            *[getattr(ht.poppy, f"{m}_{j}").present_position if a.robot else ""
+                              for j in JOINTS]])
+    print("Готово:", out_name)
+
+if __name__ == "__main__":
+    main()
