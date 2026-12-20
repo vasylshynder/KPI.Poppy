@@ -19,7 +19,10 @@ ht.time = clock
 VARIANTS = {
     "full": {},
     "no_depth": {"DEPTH_TRUST": 1.0},
-    "no_calib": {},
+    "no_calib": {},                # без калібрування; мертва зона 20/20/25° (як у програмі)
+    "no_calib_dz8": {              # без калібрування, але мертва зона та сама, що в full
+        "FLEX_DEADZONE": ht.CAL_DEADZONE, "ABDUCT_DEADZONE": ht.CAL_DEADZONE,
+        "ELBOW_DEADZONE": ht.CAL_DEADZONE},
     "no_median": {"ANGLE_SMOOTH_N": 1},
     "no_deadzone": {"FLEX_DEADZONE": 0, "ABDUCT_DEADZONE": 0,
                     "ELBOW_DEADZONE": 0, "CAL_DEADZONE": 0},
@@ -141,7 +144,7 @@ def main():
                 for k, v in DEFAULTS.items():
                     setattr(ht, k, changes.get(k, v))
                 ht.CALIB.clear()
-                if variant != "no_calib":
+                if not variant.startswith("no_calib"):
                     ht.CALIB.update(calibs[folder])
                 reset()
                 if a.robot:
