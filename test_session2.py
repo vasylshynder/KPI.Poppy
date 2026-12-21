@@ -70,7 +70,7 @@ class SessionTest(unittest.TestCase):
     def test_rows_match_video(self):
         n = len(read_video(os.path.join(self.folder, "raw", "session.avi")))
         self.assertEqual(len(self.rows), n)
-        self.assertEqual(n, 58 * FPS)
+        self.assertEqual(n, 58 * FPS + 12)                  # + по кадру wait до і після кожної пози
         self.assertEqual([int(r["frame_id"]) for r in self.rows], list(range(n)))
 
     def test_video_ends_early(self):
@@ -146,45 +146,82 @@ class SessionTest(unittest.TestCase):
 
 
 class KeysTest(unittest.TestCase):
-    def play(self, keys, frames=200):
-        """Пози a, b по 1+1 с на 10 кадрах/с; keys: {номер кадру: клавіша}."""
+    def play(self, keys, frames=200, default=" "):
+        """Пози rest, front45 по 1+1 с на 10 кадрах/с. keys: {номер кадру: клавіша},
+        на решті кадрів - default (пробіл = у фазі wait одразу далі)."""
         with tempfile.TemporaryDirectory() as d:
             log = rs2.FrameLog(os.path.join(d, "f.csv"))
             feed = iter([("кадр", i / 10, "") for i in range(frames)])
             _, done = rs2.run_session(
                 lambda: next(feed, None), lambda f: None, log,
                 [("rest", 1), ("front45", 1)], 1.0, 1.0,
-                lambda *_: ord(keys.get(len(log.rows) - 1, "\0")), lambda t: t)
+                lambda *_: ord(keys.get(len(log.rows) - 1, default)), lambda t: t)
             log.close()
             rows = read_csv(log.path)
         self.assertEqual([int(r["frame_id"]) for r in rows], list(range(len(rows))))
         return rows, done
 
-    def count(self, rows, pose, valid):
-        return sum(r["pose"] == pose and r["valid"] == valid for r in rows)
+    def count(self, rows, pose, valid, phase=None):
+        return sum(r["pose"] == pose and r["valid"] == valid and phase in (None, r["phase"])
+                   for r in rows)
+
+    def first(self, rows, pose, phase):
+        return next(i for i, r in enumerate(rows) if r["pose"] == pose and r["phase"] == phase)
 
     def test_no_keys(self):
         rows, done = self.play({})
         self.assertTrue(done)
-        self.assertEqual(len(rows), 70)                     # sync 30 + 20 + 20
+        self.assertEqual(sum(r["phase"] == "wait" for r in rows), 3)   # перед, між і після поз
+        self.assertEqual(self.count(rows, "rest", "1", "hold"), 10)
+        self.assertEqual(self.count(rows, "front45", "1", "hold"), 10)
+        self.assertEqual(self.count(rows, "rest", "0") + self.count(rows, "front45", "0"), 0)
 
-    def test_repeat(self):
-        rows, done = self.play({44: "r"})                   # посеред hold пози rest
-        self.assertTrue(done)
-        self.assertEqual((self.count(rows, "rest", "0"), self.count(rows, "rest", "1")), (15, 20))
-        self.assertEqual(self.count(rows, "front45", "1"), 20)
-
-    def test_skip(self):
-        rows, done = self.play({44: " "})
-        self.assertTrue(done)
-        self.assertEqual((self.count(rows, "rest", "0"), self.count(rows, "rest", "1")), (15, 0))
-        self.assertEqual(self.count(rows, "front45", "1"), 20)
-
-    def test_quit(self):
-        rows, done = self.play({54: "q"})
+    def test_waits_for_key(self):
+        """Ніхто не натискає: після оплеску запис стоїть у wait і до поз не доходить."""
+        rows, done = self.play({}, default="\0")
         self.assertFalse(done)
-        self.assertEqual(len(rows), 55)
-        self.assertEqual((self.count(rows, "rest", "1"), self.count(rows, "front45", "0")), (20, 5))
+        self.assertEqual({r["phase"] for r in rows[30:]}, {"wait"})
+        self.assertFalse(any(r["pose"] for r in rows))
+
+    def test_retry_during_pose(self):
+        rows, _ = self.play({})
+        rows, done = self.play({self.first(rows, "rest", "hold") + 2: "r"})
+        self.assertTrue(done)
+        self.assertGreater(self.count(rows, "rest", "0"), 0)
+        self.assertEqual(self.count(rows, "rest", "1", "hold"), 10)
+        self.assertEqual(self.count(rows, "front45", "1", "hold"), 10)
+
+    def test_retry_after_pose(self):
+        rows, _ = self.play({})
+        wait = self.first(rows, "front45", "transition") - 1          # wait після rest
+        rows, done = self.play({wait: "r"})
+        self.assertTrue(done)
+        self.assertEqual(self.count(rows, "rest", "0", "hold"), 10)   # перша спроба вся
+        self.assertEqual(self.count(rows, "rest", "1", "hold"), 10)
+        self.assertEqual(rows[wait]["valid"], "1")                    # кадри wait не чіпаємо
+
+    def test_backspace_and_ukrainian_r(self):
+        rows, _ = self.play({})
+        wait = self.first(rows, "front45", "transition") - 1
+        for key in ("\b", chr(0xEA)):
+            again, _ = self.play({wait: key})
+            self.assertEqual(self.count(again, "rest", "0", "hold"), 10)
+
+    def test_quit_in_wait_keeps_pose(self):
+        rows, _ = self.play({})
+        wait = self.first(rows, "front45", "transition") - 1
+        rows, done = self.play({wait: "q"})
+        self.assertFalse(done)
+        self.assertEqual(len(rows), wait + 1)
+        self.assertEqual(self.count(rows, "rest", "1", "hold"), 10)
+
+    def test_quit_during_pose(self):
+        rows, _ = self.play({})
+        rows, done = self.play({self.first(rows, "front45", "hold") + 3: "\x1b"})   # Esc
+        self.assertFalse(done)
+        self.assertEqual(self.count(rows, "rest", "1", "hold"), 10)
+        self.assertEqual(self.count(rows, "front45", "1"), 0)
+        self.assertGreater(self.count(rows, "front45", "0"), 0)
 
 
 class PlanTest(unittest.TestCase):

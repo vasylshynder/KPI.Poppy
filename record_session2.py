@@ -3,8 +3,9 @@
 """Суцільний запис сесії разом із переходами між позами (для часу встановлення й затримки).
 Запуск: python record_session2.py p1 light1_2m --camera 1 --backend msmf --seed 1
 Без камери: python record_session2.py p1 test --dry-run video.avi
-Клавіші (англійська розкладка): пробіл - старт / пропустити позу, r - повторити поточну позу,
-q - зберегти й вийти.
+Після кожної пози запис чекає: Enter або пробіл - далі, R або Backspace - ще раз цю позу,
+Q або Esc - зберегти й вийти. R / Backspace посеред пози - почати її заново.
+Клавіші працюють, лише коли активне вікно "record" (клацніть по ньому мишкою).
 
 Вихід у data/<participant>/<condition>/:
   raw/session.avi     - увесь запис. Саме в raw/, бо replay.py бере всі data/*/*/*.avi
@@ -25,7 +26,22 @@ FLUSH_EVERY = 30      # кадрів: при збої губиться не бі
 SYNC_SEC = 3.0        # скільки секунд після сигналу чекаємо на оплеск (фаза "sync", поза порожня)
 NAMES_UA = {"calib_rest": "Руки вниз", "calib_t": "Т-поза 90°", "rest": "Руки вниз",
             "front": "Вперед", "side": "Вбік", "elbow": "Лікоть"}
-YELLOW, RED = (0, 255, 255), (0, 0, 255)
+HINTS = {"calib_rest": "руки прямо вздовж тіла", "rest": "руки прямо вздовж тіла",
+         "calib_t": "прямі руки в сторони на рівні плечей",
+         "front45": "прямі руки вперед, кисті на рівні пупка",
+         "front90": "прямі руки вперед на рівні плечей",
+         "front135": "прямі руки вперед-вгору, вище голови",
+         "side45": "прямі руки в сторони, кисті на рівні стегон",
+         "side90": "прямі руки в сторони на рівні плечей (Т)",
+         "side135": "прямі руки в сторони-вгору (літера Y)",
+         "elbow45": "лікті біля тіла, кисті вперед нижче пояса",
+         "elbow90": "лікті біля тіла, передпліччя вперед (таця)"}
+YELLOW, RED, GREEN = (0, 255, 255), (0, 0, 255), (0, 255, 0)
+# Коди cv2.waitKey. Enter, Backspace і Esc не залежать від розкладки; к / й - це r / q
+# на українській розкладці (Windows віддає їх у cp1251, а & 0xFF лишає молодший байт).
+CONTINUE = {ord(" "), 13}
+RETRY = {ord("r"), ord("R"), 8, 0xEA, 0xCA}
+QUIT = {ord("q"), ord("Q"), 27, 0xE9, 0xC9}
 
 
 def pose_ua(pose):
@@ -65,10 +81,10 @@ class FrameLog:
         if len(self.rows) % FLUSH_EVERY == 0:
             self._f.flush()
 
-    def invalidate(self, start):
-        """valid=0 для всіх кадрів від start. Файл замінюється цілком через тимчасовий,
+    def invalidate(self, start, end=None):
+        """valid=0 для кадрів start..end-1 (до кінця, якщо end не задано). Файл замінюється цілком через тимчасовий,
         тож при збої лишається або стара, або нова версія."""
-        for row in self.rows[start:]:
+        for row in self.rows[start:end]:
             row[-1] = 0
         self._f.close()
         with open(self.path + ".tmp", "w", newline="", encoding="utf-8") as f:
@@ -84,13 +100,15 @@ class FrameLog:
 
 def run_session(read, write, log, plan, transition, hold, show, beep):
     """Головний цикл. read() -> (кадр, t_mono, t_wall) або None; show(кадр, текст, колір) -> клавіша.
+    Фази: sync (оплеск) -> wait -> [transition -> hold -> wait] для кожної пози.
+    У wait запис триває, а програма чекає на клавішу: далі / ще раз / вийти.
     Повертає (момент сигналу, чи пройдено всі пози)."""
     sync_t = None
-    step, phase = -1, "sync"              # step - номер у plan; -1 = синхронізація
+    step, phase = 0, "sync"               # step - номер пози в plan
     phase_t = None                        # t_mono першого кадру фази
-    attempt = 0                           # frame_id першого кадру поточної спроби
+    start = end = None                    # frame_id першого кадру спроби і кадру після hold
+    finished = False                      # спробу пози step завершено (hold відстояно)
     length = {"sync": SYNC_SEC, "transition": transition, "hold": hold}
-    done = False
     try:
         while True:
             got = read()
@@ -102,43 +120,52 @@ def run_session(read, write, log, plan, transition, hold, show, beep):
                 sync_t = beep(t)
             if phase_t is None:
                 phase_t = t
-            if t - phase_t >= length[phase]:     # цей кадр уже належить наступній фазі
+            if phase in length and t - phase_t >= length[phase]:   # кадр уже наступної фази
                 if phase == "transition":
                     phase = "hold"
                 else:
-                    if step + 1 == len(plan):
-                        done = True
-                        break                    # сам кадр уже після останньої пози - не пишемо
-                    step, phase, attempt = step + 1, "transition", len(log.rows)
+                    if phase == "hold":
+                        finished, end = True, len(log.rows)
+                    phase = "wait"
                 phase_t = t
-            pose, repeat = plan[step] if step >= 0 else ("", 0)
+            pose, repeat = plan[step] if phase in ("transition", "hold") else ("", 0)
             # Спершу кадр, потім рядок: рядок i завжди відповідає кадру i у відео
             write(frame)
             log.add(t, wall, pose, repeat, phase)
 
-            left = length[phase] - (t - phase_t)
-            if step < 0:
+            name, n = pose_ua(plan[step][0]), f"{step + 1}/{len(plan)}"
+            left = length.get(phase, 0) - (t - phase_t)
+            if phase == "sync":
                 key = show(frame, f"Плесніть у долоні! {left:.0f}", YELLOW)
             elif phase == "transition":
-                key = show(frame, f"{pose_ua(pose)}: {left:.0f}", YELLOW)
+                key = show(frame, f"{name}: {left:.0f}\n{HINTS[plan[step][0]]}", YELLOW)
+            elif phase == "hold":
+                key = show(frame, f"{name} ТРИМАЙТЕ {left:.0f}\n{HINTS[plan[step][0]]}", RED)
+            elif finished:
+                last = step + 1 == len(plan)
+                nxt = "завершити" if last else f"далі: {pose_ua(plan[step + 1][0])}"
+                key = show(frame, f"{name} готово ({n})\nEnter - {nxt}\nR - ще раз, Q - вийти",
+                           GREEN)
             else:
-                key = show(frame, f"{pose_ua(pose)} ТРИМАЙТЕ {left:.0f}", RED)
-            if key == ord("q"):
+                key = show(frame, f"Поза {n}: {name}\n{HINTS[plan[step][0]]}\n"
+                                  "Enter - почати, Q - вийти", YELLOW)
+
+            if key in QUIT:
                 break
-            if step >= 0 and key == ord("r"):
-                log.invalidate(attempt)
-                phase, phase_t, attempt = "transition", None, len(log.rows)
-            elif step >= 0 and key == ord(" "):
-                log.invalidate(attempt)          # пропущена поза неповна -> valid=0
-                if step + 1 == len(plan):
-                    done = True
-                    break
-                step, phase, phase_t, attempt = step + 1, "transition", None, len(log.rows)
+            if phase == "wait" and key in CONTINUE:
+                if finished:
+                    if step + 1 == len(plan):
+                        break
+                    step += 1
+                phase, phase_t, start, finished = "transition", None, len(log.rows), False
+            elif key in RETRY and (phase in ("transition", "hold") or finished):
+                log.invalidate(start, end if finished else None)
+                phase, phase_t, start, finished = "transition", None, len(log.rows), False
     finally:
         # q, кінець відео або збій посеред пози: незавершена спроба не придатна для вимірювань
-        if not done and step >= 0 and attempt < len(log.rows):
-            log.invalidate(attempt)
-    return sync_t, done
+        if not finished and start is not None:
+            log.invalidate(start)
+    return sync_t, finished and step + 1 == len(plan)
 
 
 def git_hash():
@@ -173,11 +200,19 @@ def save_json(path, data):
 
 def make_show(font):
     def show(frame, text, color):
+        """Перший рядок великий, решта (підказки й клавіші) дрібніші."""
         view = cv2.flip(frame, 1)         # дзеркально лише на екрані, у файл пишемо як є
-        size = min(view.shape[0] // 9, view.shape[1] // 16)   # щоб найдовший підпис уліз
-        cv2.rectangle(view, (0, 0), (view.shape[1], int(size * 1.5)), (0, 0, 0), -1)
+        big = min(view.shape[0] // 10, view.shape[1] // 18)   # щоб найдовший підпис уліз
+        small = int(big * 0.6)
+        lines = text.split("\n")
+        height = int(big * 1.4 + small * 1.3 * (len(lines) - 1) + small * 0.4)
+        cv2.rectangle(view, (0, 0), (view.shape[1], height), (0, 0, 0), -1)
         # FontFace, бо шрифти Hershey (cv2.FONT_...) не мають кирилиці
-        cv2.putText(view, text, (15, int(size * 1.1)), color, font, size, 700)
+        y = int(big * 1.1)
+        cv2.putText(view, lines[0], (15, y), color, font, big, 700)
+        for line in lines[1:]:
+            y += int(small * 1.3)
+            cv2.putText(view, line, (15, y), (255, 255, 255), font, small, 500)
         cv2.imshow("record", view)
         return cv2.waitKey(1) & 0xFF
     return show
@@ -254,7 +289,7 @@ def main():
                     (wall0 + timedelta(seconds=dt)).isoformat(timespec="milliseconds"))
 
         def show(*_):
-            return 0xFF
+            return ord(" ")               # без людини: після кожної пози одразу далі
 
         def beep(t):
             return t                      # без звуку: моментом сигналу вважаємо перший кадр
@@ -275,10 +310,10 @@ def main():
             good, frame = cap.read()
             if not good:
                 sys.exit("Кадр не отримано з камери")
-            key = show(frame, "Пробіл - старт", YELLOW)
-            if key == ord("q"):
+            key = show(frame, "Enter - старт запису\nпісля сигналу плесніть у долоні", YELLOW)
+            if key in QUIT:
                 return
-            if key == ord(" "):
+            if key in CONTINUE:
                 break
 
     plan = make_plan(a.repeats, a.seed)
