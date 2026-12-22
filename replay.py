@@ -102,13 +102,32 @@ def reset():
         d.clear()
     ht._mode, ht._last_seen, ht._last_send_t = None, 0.0, 0.0
 
-def reference(pose):
-    """Номінальний еталон з назви пози (замініть на виміряний з фото)."""
+def nominal(pose):
+    """Номінальний еталон з назви пози: [flex, abduct, elbow]."""
     m = re.match(r"(front|side|elbow)(\d+)", pose)
     ref = {"front": 0, "side": 0, "elbow": 0}
     if m:
         ref[m[1]] = int(m[2])
     return [ref["front"], ref["side"], ref["elbow"]]
+
+def load_reference(folder):
+    """{(поза, повтор): (flex, elbow)} з reference.csv (side_reference.py), якщо він є.
+    Беремо лише пози, які видно збоку (measurable=1)."""
+    path = os.path.join(folder, "reference.csv")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8", newline="") as f:
+        return {(r["pose"], r["repeat"]): (float(r["ref_flex"]), float(r["ref_elbow"]))
+                for r in csv.DictReader(f) if r["measurable"] == "1" and r["ref_flex"] != ""}
+
+def reference(pose, rep, refs):
+    """[flex, abduct, elbow, джерело]: виміряний збоку, а без нього - номінальний.
+    Відведення збоку не видно, тож воно завжди номінальне (для цих поз 0).
+    Бічна камера бачить одну руку; для обох рук беремо її кути (пози симетричні)."""
+    if (pose, rep) in refs:
+        flex, elbow = refs[(pose, rep)]
+        return [round(flex, 2), nominal(pose)[1], round(elbow, 2), "side"]
+    return [*nominal(pose), "nominal"]
 
 def main():
     ap = argparse.ArgumentParser()
@@ -127,7 +146,8 @@ def main():
         out.writerow(["variant", "person", "condition", "pose", "rep", "frame", "t", "side",
                       "visible", "ref_flex", "ref_abduct", "ref_elbow",
                       "raw_flex", "raw_abduct", "raw_elbow", "flex", "abduct", "elbow",
-                      *["cmd_" + j for j in JOINTS], *["present_" + j for j in JOINTS]])
+                      *["cmd_" + j for j in JOINTS], *["present_" + j for j in JOINTS],
+                      "ref_source"])
         for name in names:
             folder, rec = os.path.split(name)
             pose, rep = rec.rsplit("_r", 1)
@@ -137,6 +157,7 @@ def main():
             if folder not in calibs:
                 calibs[folder] = calibration(folder, a.fps)
             frames = detect(name, a.fps)
+            ref = reference(pose, rep, load_reference(folder))
             print(name, len(frames))
             for variant, changes in VARIANTS.items():
                 if a.robot and variant != "full":
@@ -167,12 +188,12 @@ def main():
                         m = ht._arm_side(side)
                         r, d = (raw or {}).get(side), (data or {}).get(side)
                         out.writerow([variant, person, condition, pose, rep, fr["frame"], fr["t"],
-                            side, int(bool(d and d["visible"])), *reference(pose),
+                            side, int(bool(d and d["visible"])), *ref[:3],
                             *([r["flex"], r["abduct"], r["elbow"]] if r else ["", "", ""]),
                             *([d["flex"], d["abduct"], d["elbow"]] if d else ["", "", ""]),
                             *[ht._last_sent.get(f"{m}_{j}", "") for j in JOINTS],
                             *[getattr(ht.poppy, f"{m}_{j}").present_position if a.robot else ""
-                              for j in JOINTS]])
+                              for j in JOINTS], ref[3]])
     print("Готово:", out_name)
 
 if __name__ == "__main__":
