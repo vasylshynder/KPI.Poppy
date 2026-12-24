@@ -54,7 +54,7 @@ python -m venv .venv
 # те саме + голосові команди (номер мікрофона: voice_commands.py --list-devices)
 .\.venv\Scripts\python.exe poppy_voice.py --camera 0 --backend msmf --voice-device 3
 
-# перекалібрувати: руки прямо вниз 3 с, потім Т-поза 3 с
+# перекалібрувати: виконуйте підказки у вікні (руки вниз, потім Т-поза)
 .\.venv\Scripts\python.exe hand_tracker.py --camera 0 --backend msmf --calibrate
 ```
 
@@ -188,6 +188,7 @@ R посеред пози починає її заново. Замість R м�
 | `record_session.py` | Старий запис окремими кліпами, без переходів |
 | `test_session2.py` | Тести запису й нарізки (без камери, симулятора й мікрофона) |
 | `test_pose_check.py` | Тести перевірки поз |
+| `test_calibration.py` | Тести калібрування |
 | `test_side_reference.py` | Тести бічного еталону й синхронізації за сигналом |
 | `test_joint_limits.py` | Перевірка меж моторів у симуляторі |
 | `poppy_calib.json` | Збережене калібрування |
@@ -196,7 +197,7 @@ R посеред пози починає її заново. Замість R м�
 Тести:
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v test_session2 test_pose_check test_side_reference
+.\.venv\Scripts\python.exe -m unittest -v test_session2 test_pose_check test_calibration test_side_reference
 ```
 
 ## Відомі обмеження
@@ -209,6 +210,7 @@ R посеред пози починає її заново. Замість R м�
   підходять лише до тих налаштувань, з якими їх зняли.
 - **Передпліччя вгору не відтворюється.** На позах на кшталт помаху чи «воріт» робот згинає лікоть
   уперед, бо в програмі немає повороту плеча `arm_z`.
+- **Швидкість:** на ноутбуці з камерою виміряно лише 12–14 FPS, половину часу забирає пошук кистей.
 - **Боком до камери не працює.** Якщо повернутися боком, скелет «складається».
 - **Українська модель Vosk** плутає короткі слова.
 
