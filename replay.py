@@ -120,6 +120,14 @@ def load_reference(folder):
         return {(r["pose"], r["repeat"]): (float(r["ref_flex"]), float(r["ref_elbow"]))
                 for r in csv.DictReader(f) if r["measurable"] == "1" and r["ref_flex"] != ""}
 
+def load_pose_ok(folder):
+    """{(поза, повтор, рука): "1"/"0"} з pose_check.csv, якщо він є."""
+    path = os.path.join(folder, "pose_check.csv")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8", newline="") as f:
+        return {(r["pose"], r["repeat"], r["side"]): r["ok"] for r in csv.DictReader(f)}
+
 def reference(pose, rep, refs):
     """[flex, abduct, elbow, джерело]: виміряний збоку, а без нього - номінальний.
     Відведення збоку не видно, тож воно завжди номінальне (для цих поз 0).
@@ -147,7 +155,7 @@ def main():
                       "visible", "ref_flex", "ref_abduct", "ref_elbow",
                       "raw_flex", "raw_abduct", "raw_elbow", "flex", "abduct", "elbow",
                       *["cmd_" + j for j in JOINTS], *["present_" + j for j in JOINTS],
-                      "ref_source"])
+                      "ref_source", "pose_ok"])
         for name in names:
             folder, rec = os.path.split(name)
             pose, rep = rec.rsplit("_r", 1)
@@ -158,6 +166,7 @@ def main():
                 calibs[folder] = calibration(folder, a.fps)
             frames = detect(name, a.fps)
             ref = reference(pose, rep, load_reference(folder))
+            pose_ok = load_pose_ok(folder)
             print(name, len(frames))
             for variant, changes in VARIANTS.items():
                 if a.robot and variant != "full":
@@ -193,7 +202,8 @@ def main():
                             *([d["flex"], d["abduct"], d["elbow"]] if d else ["", "", ""]),
                             *[ht._last_sent.get(f"{m}_{j}", "") for j in JOINTS],
                             *[getattr(ht.poppy, f"{m}_{j}").present_position if a.robot else ""
-                              for j in JOINTS], ref[3]])
+                              for j in JOINTS], ref[3],
+                            pose_ok.get((pose, rep, side), "")])
     print("Готово:", out_name)
 
 if __name__ == "__main__":
