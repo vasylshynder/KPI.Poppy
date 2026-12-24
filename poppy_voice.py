@@ -202,6 +202,7 @@ def main():
                 color = (0, 255, 0) if state["mode"] == "follow" else (0, 200, 255)
                 cv2.putText(frame, vt, (10, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 4)
                 cv2.putText(frame, vt, (10, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+                ht.draw_calib(frame, calibrator)
                 cv2.imshow("Poppy + voice", frame)
                 if (cv2.waitKey(1) & 0xFF) in (ord("q"), 27):
                     break

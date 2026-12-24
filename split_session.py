@@ -3,7 +3,7 @@
 """Ріже запис record_session2.py на кліпи <pose>_r<repeat>.avi + _time.csv для replay.py.
 Запуск: python split_session.py p1 light1_2m [--overwrite]
 Кліп = transition + hold однієї спроби, лише valid=1. raw/session.avi лишається."""
-import argparse, csv, json, os, sys
+import argparse, csv, glob, json, os, sys
 import cv2
 
 
@@ -87,10 +87,10 @@ def main():
                 os.remove(tmp)
             print(f"УВАГА: session.avi коротший за session_frames.csv; {name} і далі не нарізано")
             break
-        # replay.py кешує результат MediaPipe у _raw.npy: для нового кліпу старий кеш хибний
-        if os.path.exists(base + "_raw.npy"):
-            os.remove(base + "_raw.npy")
-            print(f"{name}: видалено застарілий кеш _raw.npy")
+        # replay.py кешує результат MediaPipe у <кліп>_<модель>_raw.npy: для нового кліпу старий кеш хибний
+        for old in glob.glob(glob.escape(base) + "_*raw.npy"):
+            os.remove(old)
+            print(f"{name}: видалено застарілий кеш {os.path.basename(old)}")
         write_times(base + "_time.csv", part)
         os.replace(tmp, base + ".avi")    # готовий кліп з'являється одразу цілим
         done += 1

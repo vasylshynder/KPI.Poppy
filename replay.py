@@ -18,7 +18,7 @@ ht.time = clock
 
 VARIANTS = {
     "full": {},
-    "no_depth": {"DEPTH_TRUST": 1.0},
+    "depth0.5": {"DEPTH_TRUST": 0.5},
     "no_calib": {},                # без калібрування; мертва зона 20/20/25° (як у програмі)
     "no_calib_dz8": {              # без калібрування, але мертва зона та сама, що в full
         "FLEX_DEADZONE": ht.CAL_DEADZONE, "ABDUCT_DEADZONE": ht.CAL_DEADZONE,
@@ -31,9 +31,14 @@ VARIANTS = {
 DEFAULTS = {k: getattr(ht, k) for v in VARIANTS.values() for k in v}
 JOINTS = ("shoulder_y", "shoulder_x", "elbow_y")
 
+def cache_path(name):
+    """Кеш точок окремий для кожної моделі: p/rest_r1 -> p/rest_r1_full_raw.npy."""
+    model = os.path.basename(ht.POSE_MODEL_FILE).removesuffix(".task").removeprefix("pose_landmarker_")
+    return f"{name}_{model}_raw.npy"
+
 def detect(name, live_fps):
     """MediaPipe по відео; результат кешується, щоб не рахувати вдруге."""
-    cache = name + "_raw.npy"
+    cache = cache_path(name)
     if os.path.exists(cache):
         return np.load(cache, allow_pickle=True).tolist()
     with open(name + "_time.csv") as f:
@@ -88,7 +93,7 @@ def calibration(folder, live_fps):
         if side not in med["calib_t"]:
             continue
         ta = med["calib_t"][side][1]
-        if re_ > 35 or rf > 35 or ta - ra < 40:      # ті самі перевірки, що в програмі
+        if re_ > ht.CAL_ELBOW_MAX or rf > 35 or ta - ra < 40:      # ті самі перевірки, що в програмі
             print(f"  УВАГА: калібрування {side} відхилено у {folder}")
             continue
         calib[side] = {"flex_rest": float(rf), "abduct_rest": float(ra),

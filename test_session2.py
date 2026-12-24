@@ -120,7 +120,7 @@ class SessionTest(unittest.TestCase):
         before = os.stat(clip).st_mtime_ns
         self.assertEqual(run(self.cwd, "split_session.py", "p1", "full").returncode, 0)
         self.assertEqual(os.stat(clip).st_mtime_ns, before)
-        cache = clip[:-4] + "_raw.npy"
+        cache = clip[:-4] + "_full_raw.npy"
         open(cache, "w").close()
         self.assertEqual(run(self.cwd, "split_session.py", "p1", "full", "--overwrite").returncode, 0)
         self.assertNotEqual(os.stat(clip).st_mtime_ns, before)
@@ -139,8 +139,8 @@ class SessionTest(unittest.TestCase):
         with mock.patch.object(replay.ht, "PoseDetector", return_value=fake), \
                 mock.patch.object(replay.ht, "HandDetector", return_value=fake):
             frames = replay.detect(name, 21.0)
-        for ext in ("_raw.npy", "_landmarks.csv"):
-            os.remove(name + ext)
+        for path in (replay.cache_path(name), name + "_landmarks.csv"):
+            os.remove(path)
         self.assertGreater(len(frames), 60)
         self.assertLess(frames[-1]["t"], 5.0)
 

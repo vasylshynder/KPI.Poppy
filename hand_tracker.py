@@ -31,6 +31,7 @@ import argparse
 import math
 import os
 import sys
+import threading
 import time
 import urllib.request
 from collections import deque
@@ -153,9 +154,9 @@ def angle_at(a, b, c):
 # Поза тіла: плечі, лікті, зап'ястя (MediaPipe Pose)
 # ----------------------------------------------------------------------------
 POSE_MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
-                  "pose_landmarker_lite/float16/1/pose_landmarker_lite.task")
+                  "pose_landmarker_full/float16/1/pose_landmarker_full.task")
 POSE_MODEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                               "pose_landmarker_lite.task")
+                               "pose_landmarker_full.task")   # full бачить глибину краще за lite
 
 # Індекси точок MediaPipe Pose
 P_NOSE = 0
@@ -174,8 +175,11 @@ FLEX_DEADZONE = 20     # підняття менше цього кута — ц�
 ABDUCT_DEADZONE = 20   # відведення менше цього кута — теж шум
 ELBOW_DEADZONE = 25    # згин ліктя менше цього кута — теж шум
 CAL_DEADZONE = 8       # після калібрування нуль уже віднято, лишається лише дрібний шум
-DEPTH_TRUST = 0.5      # наскільки вірити глибині (відстань до камери) від MediaPipe: 1 = повністю.
-                       # Глибина з однієї камери шумна і "переводить" рухи вбік у рухи вперед.
+DEPTH_TRUST = 1.0      # наскільки вірити глибині (відстань до камери) від MediaPipe: 1 = повністю.
+                       # Глибина з однієї камери шумна і "переводить" рухи вбік у рухи вперед. З моделлю lite
+                       # тут було 0.5, але full точніша, а приглушення занижує рухи вперед.
+CAL_ELBOW_MAX = 45     # калібрування: більший згин у позі "руки вниз" = людина не в позі. Пряму руку модель
+                       # full бачить зігнутою на 24-35°, а зігнуту під прямим кутом - на 65° і більше
 FRAME_MARGIN = 0.02    # точка ближче до краю кадру, ніж це, вважається поза кадром
 ANGLE_SMOOTH_N = 5     # скільки останніх кадрів усереднювати (медіана)
 
@@ -195,7 +199,7 @@ class PoseDetector:
             from mediapipe.tasks.python import vision
 
             if not os.path.exists(POSE_MODEL_FILE):
-                print("Завантажую модель пози (~6 МБ)...")
+                print("Завантажую модель пози (~9 МБ)...")
                 urllib.request.urlretrieve(POSE_MODEL_URL, POSE_MODEL_FILE)
             options = vision.PoseLandmarkerOptions(
                 base_options=mp_python.BaseOptions(model_asset_path=POSE_MODEL_FILE),
@@ -277,65 +281,88 @@ def _apply_cal(label, flex, abduct, elbow):
     return flex, abduct, elbow
 
 
+def _beep(times):
+    """Короткі сигнали в окремому потоці, щоб не зупиняти кадри (лише Windows)."""
+    try:
+        import winsound
+    except ImportError:
+        return
+    threading.Thread(target=lambda: [winsound.Beep(1000, 200) for _ in range(times)],
+                     daemon=True).start()
+
+
 class Calibrator:
-    """Два етапи по STAGE_TIME с: руки вниз, потім T-поза. Рахує медіани кутів."""
+    """Руки вниз, пауза, T-поза; рахує медіани кутів. Якщо спробу відхилено - починає знову.
+    Сигнали: 1 - тримайте руки вниз, 2 - піднімайте в T-позу, 1 - тримайте, 3 - готово."""
     STAGE_TIME = 3.0
-    PREP_TIME = 3.0        # час, щоб стати в кадр перед першим етапом
-    MSG_TIME = 3.0         # скільки показувати підсумкове повідомлення
+    PREP_TIME = 6.0        # час, щоб стати в кадр перед кожною спробою
+    TPREP_TIME = 3.0       # час, щоб підняти руки в T-позу
+    MSG_TIME = 5.0         # скільки показувати підсумкове повідомлення
+    MAX_TRIES = 3
 
     def __init__(self):
-        self.stage = "idle"    # idle / prep / rest / tpose
-        self._text = ""        # текст для термінала
+        self.stage = "idle"    # idle / prep / rest / tprep / tpose
+        self._text = ""        # підсумок для термінала й вікна
         self._done_t = None
         self._t0 = 0.0
+        self._try = 0
+        self._ok = False
         self._rest = {}
         self._samples = {"Left": [], "Right": []}
 
     @property
     def text(self):
-        if self.stage == "idle" and self._done_t and time.time() - self._done_t > self.MSG_TIME:
-            return ""
-        return self._text
+        """Повідомлення для термінала."""
+        return " - ".join(self.lines(time.time()))
 
-    @text.setter
-    def text(self, value):
-        self._text = value
+    def lines(self, now):
+        """[великий рядок, пояснення] для вікна; [] - показувати нічого."""
+        if self.stage == "idle":
+            if self._done_t is None or now - self._done_t > self.MSG_TIME:
+                return []
+            return ["Калібрування готове" if self._ok else "Калібрування не вдалося", self._text]
+        length = {"prep": self.PREP_TIME, "tprep": self.TPREP_TIME}.get(self.stage, self.STAGE_TIME)
+        left = max(0, math.ceil(length - (now - self._t0)))
+        if self.stage == "prep":
+            return [f"Руки ВНИЗ, приготуйтесь: {left}",
+                    self._text or "мають бути видні голова, стегна й витягнуті руки"]
+        if self.stage == "rest":
+            return [f"ТРИМАЙТЕ руки ВНИЗ: {left}", "руки прямі, стійте рівно"]
+        if self.stage == "tprep":
+            return [f"Піднімайте руки В СТОРОНИ: {left}", "прямі руки на рівні плечей (Т-поза)"]
+        return [f"ТРИМАЙТЕ Т-позу: {left}", "прямі руки на рівні плечей"]
+
+    @property
+    def holding(self):
+        return self.stage in ("rest", "tpose")
 
     def start(self):
-        self.stage, self.text, self._done_t = "prep", "", None
-        self._t0 = time.time()
+        self._try, self._text, self._done_t = 0, "", None
+        self._enter("prep", time.time())
+
+    def _enter(self, stage, now, beeps=0):
+        self.stage, self._t0 = stage, now
         self._samples = {"Left": [], "Right": []}
+        if beeps:
+            _beep(beeps)
 
     def update(self, raw, now):
         """raw — analyze_pose(pose, apply_cal=False) або None, якщо тіла немає."""
-        if self.stage == "idle":
-            return
-        if self.stage == "prep":
-            left = self.PREP_TIME - (now - self._t0)
-            if left > 0:
-                self.text = f"Калібрування: станьте в кадр, щоб було видно плечі й стегна ({left:.0f} с)"
-                return
-            self.stage, self._t0 = "rest", now
-            self._samples = {"Left": [], "Right": []}
-        left = self.STAGE_TIME - (now - self._t0)
-        if raw:
+        passed = now - self._t0
+        if self.stage == "prep" and passed >= self.PREP_TIME:
+            self._enter("rest", now, 1)
+        elif self.stage == "rest" and passed >= self.STAGE_TIME:
+            self._rest = self._medians()
+            self._enter("tprep", now, 2)
+        elif self.stage == "tprep" and passed >= self.TPREP_TIME:
+            self._enter("tpose", now, 1)
+        elif self.stage == "tpose" and passed >= self.STAGE_TIME:
+            self._finish(now)
+        if self.holding and raw:
             for label in ("Left", "Right"):
                 a = raw[label]
                 if a["visible"]:
                     self._samples[label].append((a["flex"], a["abduct"], a["elbow"]))
-        if left > 0:
-            if self.stage == "rest":
-                self.text = f"Калібрування 1/2: руки ВНИЗ, стійте рівно ({left:.0f} с)"
-            else:
-                self.text = f"Калібрування 2/2: руки в сторони, T-поза ({left:.0f} с)"
-            return
-        if self.stage == "rest":
-            self._rest = self._medians()
-            self._samples = {"Left": [], "Right": []}
-            self._t0 = now
-            self.stage = "tpose"
-            return
-        self._finish()
 
     def _medians(self):
         out = {}
@@ -344,35 +371,40 @@ class Calibrator:
                 out[label] = np.median(np.array(rows), axis=0)
         return out
 
-    def _finish(self):
+    def _finish(self, now):
         names = {"Left": "ліва", "Right": "права"}
         tpose = self._medians()
-        saved, bad = [], []
+        good, bad = {}, []
         for label in ("Left", "Right"):
-            if label in self._rest and label in tpose:
-                rf, ra, re_ = self._rest[label]
-                _, ta, _ = tpose[label]
-                if re_ > 35 or rf > 35 or ta - ra < 40:
-                    bad.append(f"{names[label]}: руки вниз лікоть {re_:.0f}°, "
-                               f"вперед {rf:.0f}°; T-поза вбік {ta:.0f}°")
-                    continue
-                CALIB[label] = {"flex_rest": float(rf), "abduct_rest": float(ra),
-                                "elbow_rest": float(re_), "abduct_t": float(ta)}
-                saved.append(names[label])
-        self.stage = "idle"
-        self._done_t = time.time()
-        if bad:
-            print("\nКалібрування відхилено (схоже, ви не стояли в позі):\n  " + "\n  ".join(bad))
-        if saved:
+            if label not in self._rest or label not in tpose:
+                bad.append(f"{names[label]}: не видно")
+                continue
+            rf, ra, re_ = self._rest[label]
+            _, ta, _ = tpose[label]
+            if re_ > CAL_ELBOW_MAX or rf > 35:
+                bad.append(f"{names[label]}: не внизу")
+            elif ta - ra < 40:
+                bad.append(f"{names[label]}: не Т-поза")
+            else:
+                good[label] = {"flex_rest": float(rf), "abduct_rest": float(ra),
+                               "elbow_rest": float(re_), "abduct_t": float(ta)}
+                continue
+            print(f"\nКалібрування, {names[label]}: руки вниз лікоть {re_:.0f}°, вперед {rf:.0f}°; "
+                  f"T-поза вбік {ta:.0f}°")
+        self._try += 1
+        if bad and self._try < self.MAX_TRIES:
+            self._text = "Ще раз. " + "; ".join(bad)
+            self._enter("prep", now)
+            return
+        # остання спроба: зберігаємо те, що вдалося, хоча б для однієї руки
+        self._ok, self._text = not bad, "; ".join(bad)
+        if good:
+            CALIB.update(good)
             save_calib()
-            self.text = f"Калібрування збережено ({', '.join(saved)})"
             if bad:
-                self.text += "; частину відхилено, див. термінал"
-        elif bad:
-            self.text = ("Калібрування відхилено: стійте рівно, руки прямо вниз, потім рівна "
-                         "T-поза. Запустіть з --calibrate ще раз")
-        else:
-            self.text = "Калібрування не вдалося: тіло не видно. Запустіть з --calibrate ще раз"
+                self._text = f"збережено лише {names[next(iter(good))]}; " + self._text
+        self._enter("idle", now, 3)
+        self._done_t = now
 
 
 def _deadzone(v, dz, full=None):
@@ -411,7 +443,7 @@ def analyze_pose(pose, apply_cal=True):
       elbow_px — де лікоть у кадрі (для малювання).
     """
     w, vis = pose["world"].copy(), pose["vis"]
-    w[:, 2] *= DEPTH_TRUST     # приглушуємо ненадійну глибину
+    w[:, 2] *= DEPTH_TRUST     # менше 1 = приглушуємо ненадійну глибину
     names = {"Left": "Right", "Right": "Left"} if SWAP_POSE else {"Left": "Left", "Right": "Right"}
 
     sh_mid = (w[11] + w[12]) / 2
@@ -787,6 +819,21 @@ def draw_overlay(frame, hands_raw, hands_data, fps):
     draw_motors(frame)
 
 
+def draw_calib(frame, calibrator):
+    """Підказки калібрування великими літерами вгорі вікна."""
+    lines = calibrator.lines(time.time())
+    if not lines:
+        return
+    h_img, w_img = frame.shape[:2]
+    big = min(h_img // 10, w_img // 18)
+    small = int(big * 0.55)
+    cv2.rectangle(frame, (0, 0), (w_img, int(big * 1.5 + small * 1.5)), (0, 0, 0), -1)
+    color = (0, 0, 255) if calibrator.holding else (0, 255, 255)
+    font = cv2.FontFace("sans")          # шрифти Hershey (cv2.FONT_...) не мають кирилиці
+    cv2.putText(frame, lines[0], (15, int(big * 1.1)), color, font, big, 700)
+    cv2.putText(frame, lines[1], (15, int(big * 1.3 + small)), (255, 255, 255), font, small, 500)
+
+
 def draw_motors(frame):
     """Кути, які зараз надіслано моторам Poppy (лівий нижній кут вікна)."""
     h_img = frame.shape[0]
@@ -924,6 +971,7 @@ def main():
                 if pose is not None:
                     draw_pose(frame, pose, pose_data)
                 draw_overlay(frame, hands_raw, hands_data, fps)
+                draw_calib(frame, calibrator)
                 cv2.imshow("Hand tracker (Poppy)", frame)
                 key = cv2.waitKey(1) & 0xFF
                 if key in (ord("q"), 27):

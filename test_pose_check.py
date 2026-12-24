@@ -3,6 +3,7 @@
 """Тести pose_check.py і pose_ok у replay.py (без камери й MediaPipe).
 Запуск: python -m unittest -v test_pose_check"""
 import csv, math, os, tempfile, unittest
+from unittest import mock
 import numpy as np
 import pose_check as pc
 import replay
@@ -67,6 +68,31 @@ class CheckTest(unittest.TestCase):
     def test_unknown_pose(self):
         with self.assertRaises(ValueError):
             verdict("jump")
+
+
+class CacheTest(unittest.TestCase):
+    def test_cache_depends_on_model(self):
+        with mock.patch.object(replay.ht, "POSE_MODEL_FILE", os.path.join("x", "pose_landmarker_lite.task")):
+            lite = replay.cache_path("rest_r1")
+        self.assertEqual(lite, "rest_r1_lite_raw.npy")
+        self.assertEqual(replay.cache_path("rest_r1"), "rest_r1_full_raw.npy")
+
+
+class CalibrationTest(unittest.TestCase):
+    def calibrate(self, elbow):
+        """Калібрування replay.py, коли пряму руку модель бачить зігнутою на elbow."""
+        raw = {"calib_rest": (5.0, 10.0, elbow), "calib_t": (5.0, 78.0, 30.0)}
+        detect = lambda name, fps: [{"pose": os.path.basename(name)[:-3]}] * 5
+        def analyze(pose, apply_cal):
+            return {s: dict(zip(("flex", "abduct", "elbow"), raw[pose]), visible=True)
+                    for s in ("Left", "Right")}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(replay, "detect", detect), \
+                mock.patch.object(replay.ht, "analyze_pose", analyze):
+            return replay.calibration(d, 21.0)
+
+    def test_straight_arm_accepted_bent_rejected(self):
+        self.assertEqual(set(self.calibrate(35.5)), {"Left", "Right"})   # як у записі laptop2
+        self.assertEqual(self.calibrate(65.0), {})
 
 
 class ReplayPoseOkTest(unittest.TestCase):
