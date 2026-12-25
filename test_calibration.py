@@ -186,6 +186,9 @@ class MenuTest(unittest.TestCase):
             self.assertEqual(pick(click=center(rects[0])), "calibrate")
             self.assertEqual(pick(click=center(rects[1])), second)
             self.assertEqual(pick(27), "quit")
+            late = lambda key: ht.menu_choice(items, rects, key, None, left=0)
+            self.assertEqual(late(255), "calibrate")         # час вийшов - калібруємо самі
+            self.assertEqual(late(ord("2")), second)         # але натиснуте важливіше
 
 
 class SoundTest(unittest.TestCase):

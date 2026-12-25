@@ -59,7 +59,7 @@ COMMANDS_EN = {
     "stop":      ["stop", "freeze"],
     "start":     ["start", "begin"],
     "calibrate": ["calibrate", "calibration"],
-    "home":      ["home", "reset"],
+    "home":      ["home"],
     "wave":      ["wave", "hello"],
     "arms_up":   ["arms up", "raise"],
 }
@@ -67,7 +67,8 @@ COMMANDS_EN = {
 # підганяти будь-який звук під команду, і «hold on» чи «hmm» стають «home».
 DECOYS_EN = ["phone", "whole", "own", "hum", "come", "no", "know", "go", "who", "on", "one", "the",
              "a", "and", "is", "to", "you", "hold", "good", "yes", "what", "this", "that", "it",
-             "we", "he", "oh", "okay", "hello there", "stand", "some", "room", "more"]
+             "we", "he", "oh", "okay", "hello there", "stand", "some", "room", "more",
+             "reset"]   # reset чувся зі звичайної розмови (25.12), тому він приманка, а не команда
 DECOYS = []              # для української поки немає; перемикається в set_language()
 COMMANDS = COMMANDS_UK   # активний словник; перемикається в set_language()
 COMMAND_UA = {

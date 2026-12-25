@@ -11,7 +11,7 @@ hand_tracker.py — повторення рухів рук людини робо
   * нікого не видно довше 1 с -> положення за замовчуванням;
   * з --voice слухає голосові команди (voice_commands.py):
       stop / freeze — завмерти; start / begin — знову повторювати рухи;
-      calibrate — калібрування; home / reset — положення за замовчуванням, чекає start;
+      calibrate — калібрування; home — положення за замовчуванням, чекає start;
       arms up / raise — руки вгору, тримає до start або home; wave / hello — помахати;
   * калібрування під ваше тіло (руки вниз, потім T-поза), зберігається у poppy_calib.json.
 
@@ -19,7 +19,7 @@ hand_tracker.py — повторення рухів рук людини робо
     pip install opencv-python mediapipe numpy
 
 Запуск:
-    python hand_tracker.py                  # меню (калібрувати чи ні), далі вікно + термінал + Poppy
+    python hand_tracker.py                  # калібрування (або 2 - збережене), далі вікно + термінал + Poppy
     python hand_tracker.py --voice --voice-device 3   # + голосові команди (мікрофон 3)
     python hand_tracker.py --voice --voice-lang uk    # українські команди
     python hand_tracker.py --no-robot       # без Poppy/V-REP, лише перевірка камери
@@ -988,6 +988,7 @@ def hold_hands(hands_data, now):
 # Стартове меню: калібруватися чи взяти збережене калібрування
 # ----------------------------------------------------------------------------
 WINDOW = "Hand tracker (Poppy)"
+MENU_TIME = 5.0        # с: нічого не вибрали - калібрування починається само
 
 
 def menu_items():
@@ -1010,24 +1011,25 @@ def menu_rects(w, h, n):
              int(w * 0.88), int(h * 0.28) + k * (bh + gap) + bh) for k in range(n)]
 
 
-def menu_choice(items, rects, key, click):
-    """Вибір за клавішею або кліком; "quit" - вихід; None - ще не вибрано."""
+def menu_choice(items, rects, key, click, left=MENU_TIME):
+    """Вибір за клавішею або кліком; "quit" - вихід; None - ще не вибрано.
+    left - скільки секунд лишилося; коли час вийшов - калібрування."""
     if key in (ord("q"), 27):
         return "quit"
     for k, (item, (x0, y0, x1, y1)) in enumerate(zip(items, rects)):
         if key == ord("1") + k or (click and x0 <= click[0] <= x1 and y0 <= click[1] <= y1):
             return item[0]
-    return None
+    return "calibrate" if left <= 0 else None
 
 
-def draw_menu(frame, items, rects):
+def draw_menu(frame, items, rects, left=MENU_TIME):
     h, w = frame.shape[:2]
     frame[:] = frame // 3                # камеру видно, але текст читається
     font, white = cv2.FontFace("sans"), (255, 255, 255)
     big = min(h // 14, w // 24)
     small = int(big * 0.65)
-    cv2.putText(frame, "Робити калібрування?", (rects[0][0], int(h * 0.18)), white, font,
-                int(big * 1.3), 700)
+    cv2.putText(frame, f"Калібрування почнеться через {max(1, math.ceil(left))}", (rects[0][0], int(h * 0.18)),
+                white, font, int(big * 1.05), 700)
     for (_, title, hint), (x0, y0, x1, y1) in zip(items, rects):
         cv2.rectangle(frame, (x0, y0), (x1, y1), (90, 60, 20), -1)
         cv2.rectangle(frame, (x0, y0), (x1, y1), (0, 255, 255), 2)
@@ -1039,11 +1041,12 @@ def draw_menu(frame, items, rects):
 
 
 def start_menu(cap, mirror=True):
-    """Показує меню поверх камери, доки не вибрано. Poppy тим часом стоїть.
+    """Показує меню поверх камери; за MENU_TIME без вибору починає калібрування. Poppy тим часом стоїть.
     Повертає "calibrate", "saved", "none" або "quit"."""
     clicks, items = [], menu_items()
-    print("Виберіть у вікні: 1 - калібрувати, 2 - " +
+    print(f"Калібрування почнеться само за {MENU_TIME:.0f} с. У вікні: 1 - почати зараз, 2 - " +
           ("взяти збережене." if CALIB else "без калібрування."))
+    t0 = None                            # відлік - від першого показаного кадру
     cv2.namedWindow(WINDOW)
     cv2.setMouseCallback(WINDOW, lambda event, x, y, *_:
                          clicks.append((x, y)) if event == cv2.EVENT_LBUTTONDOWN else None)
@@ -1056,10 +1059,12 @@ def start_menu(cap, mirror=True):
             if mirror:
                 frame = cv2.flip(frame, 1)
             rects = menu_rects(frame.shape[1], frame.shape[0], len(items))
-            draw_menu(frame, items, rects)
+            t0 = t0 or time.time()
+            left = MENU_TIME - (time.time() - t0)
+            draw_menu(frame, items, rects, left)
             cv2.imshow(WINDOW, frame)
             choice = menu_choice(items, rects, cv2.waitKey(1) & 0xFF,
-                                 clicks.pop(0) if clicks else None)
+                                 clicks.pop(0) if clicks else None, left)
             if choice:
                 return choice
             if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:   # закрили хрестиком

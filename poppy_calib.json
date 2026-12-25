@@ -1,14 +1,14 @@
 {
   "Left": {
-    "flex_rest": 5.3,
-    "abduct_rest": 14.5,
-    "elbow_rest": 29.8,
-    "abduct_t": 82.4
+    "flex_rest": 0.0,
+    "abduct_rest": 13.9,
+    "elbow_rest": 36.9,
+    "abduct_t": 82.0
   },
   "Right": {
-    "flex_rest": 11.3,
-    "abduct_rest": 7.1,
-    "elbow_rest": 22.4,
-    "abduct_t": 91.9
+    "flex_rest": 4.3,
+    "abduct_rest": 6.6,
+    "elbow_rest": 27.3,
+    "abduct_t": 82.35
   }
 }

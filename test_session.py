@@ -267,5 +267,15 @@ class LanguageTest(unittest.TestCase):
         self.assertEqual(voice_commands.match_command("стоп"), "stop")
 
 
+class PrepareTextTest(unittest.TestCase):
+    def test_every_pose_is_explained(self):
+        """На екрані підготовки є назва, обидва рядки пояснення, і вони влазять у кадр 800x600."""
+        plan = [(p, 1) for p in rs2.POSES]
+        for i, (pose, _) in enumerate(plan):
+            lines = rs2.prepare_text(i, plan).split("\n")
+            self.assertEqual(lines[1:3], [rs2.HINTS[pose], rs2.DETAILS[pose]])
+            self.assertLessEqual(max(map(len, lines)), 52)
+
+
 if __name__ == "__main__":
     unittest.main()

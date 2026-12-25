@@ -60,6 +60,18 @@ HINTS = {"calib_rest": "руки прямо вздовж тіла", "rest": "р�
          "side135": "прямі руки в сторони-вгору (літера Y)",
          "elbow45": "лікті притиснуті до тіла, кисті вперед-вниз",
          "elbow90": "лікті біля тіла, передпліччя вперед (таця)"}
+# Другий рядок пояснення: лише на екрані підготовки, де часу читати досить
+DETAILS = {"calib_rest": "стійте рівно, плечі розслаблені, дивіться в камеру",
+           "rest": "стійте рівно, плечі розслаблені, дивіться в камеру",
+           "calib_t": "лікті прямі, кисті не нижче й не вище плечей",
+           "front45": "лікті прямі; посередині між «вниз» і «вперед»",
+           "front90": "лікті прямі, кисті не вище плечей",
+           "front135": "лікті прямі; посередині між «вперед» і «вгору»",
+           "side45": "лікті прямі, кисті на рівні пупка, не вперед",
+           "side90": "лікті прямі, кисті не нижче й не вище плечей",
+           "side135": "лікті прямі; посередині між Т-позою і «вгору»",
+           "elbow45": "плечі не рухати; посередині між «вниз» і «таця»",
+           "elbow90": "плечі не рухати, передпліччя паралельно підлозі"}
 YELLOW, RED, GREEN = (0, 255, 255), (0, 0, 255), (0, 255, 0)
 # Коди cv2.waitKey. Enter, Backspace і Esc не залежать від розкладки; к / й - це r / q
 # на українській розкладці (Windows віддає їх у cp1251, а & 0xFF лишає молодший байт).
@@ -72,6 +84,12 @@ def pose_ua(pose):
     """front90 -> «Вперед 90°»."""
     m = re.fullmatch(r"(front|side|elbow)(\d+)", pose)
     return f"{NAMES_UA[m[1]]} {m[2]}°" if m else NAMES_UA[pose]
+
+
+def prepare_text(step, plan, word="Поза"):
+    """Екран підготовки: яка поза буде і як її зробити."""
+    pose = plan[step][0]
+    return f"{word} {step + 1}/{len(plan)}: {pose_ua(pose)}\n{HINTS[pose]}\n{DETAILS[pose]}\n"
 
 
 def make_plan(repeats, seed):
@@ -166,13 +184,13 @@ def run_session(read, write, log, plan, transition, hold, show, beep):
             elif phase == "hold":
                 key = show(frame, f"{name} ТРИМАЙТЕ {left:.0f}\n{HINTS[plan[step][0]]}", RED)
             elif finished:
-                last = step + 1 == len(plan)
-                nxt = "завершити" if last else f"далі: {pose_ua(plan[step + 1][0])}"
-                key = show(frame, f"{name} готово ({n})\nEnter - {nxt}\nR - ще раз, Q - вийти",
-                           GREEN)
+                if step + 1 == len(plan):
+                    text = f"{name} готово ({n})\nEnter - завершити, R - ще раз"
+                else:
+                    text = prepare_text(step + 1, plan, "Далі") + f"Enter - почати, R - ще раз «{name}», Q - вийти"
+                key = show(frame, text, GREEN)
             else:
-                key = show(frame, f"Поза {n}: {name}\n{HINTS[plan[step][0]]}\n"
-                                  "Enter - почати, Q - вийти", YELLOW)
+                key = show(frame, prepare_text(step, plan) + "Enter - почати, Q - вийти", YELLOW)
 
             if key in QUIT:
                 break
