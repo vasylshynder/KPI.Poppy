@@ -7,12 +7,12 @@
 
 | Файл | Що це |
 |---|---|
-| `hand_tracker.py` | Основна програма: камера → кути плеча й ліктя → мотори Poppy. Без голосу |
+| `hand_tracker.py` | Основна програма: камера → кути плеча й ліктя → мотори Poppy. З `--voice` слухає команди: режими follow / paused / pose / wave |
 | `voice_commands.py` | Розпізнавання голосових команд (окремий потік), можна тестувати окремо |
-| `poppy_voice.py` | `hand_tracker.py` + голос: режими follow / paused / pose / wave |
 | `list_cameras.py` | Пошук робочої камери |
 | `session.py` | Сесія учасника: суцільний запис із переходами → нарізка на кліпи для `replay.py` → перевірка поз (`pose_check.csv`, `pose_check.jpg`) |
 | `test_pose_check.py` | Тести перевірки поз |
+| `test_voice.py` | Тести голосових режимів (без мікрофона, камери й робота) |
 | `test_calibration.py` | Тести калібрування (без камери й робота) |
 | `side_reference.py` | Не використовується (від другої камери відмовились 24.12). Еталонні кути (flex, лікоть) з бічного відео телефона, синхронізація за сигналом → `reference.csv` |
 | `test_side_reference.py` | Тести `side_reference.py` і еталону в `replay.py` |
@@ -33,7 +33,7 @@ cd 'D:\me\FICE\Nauchky\Poppy\poppy-humanoid-master\software'
 .\.venv\Scripts\python.exe hand_tracker.py --camera 1 --backend msmf
 
 # те саме + голос (мікрофон ноутбука = пристрій 3)
-.\.venv\Scripts\python.exe poppy_voice.py --camera 1 --backend msmf --voice-device 3
+.\.venv\Scripts\python.exe hand_tracker.py --camera 1 --backend msmf --voice --voice-device 3
 
 # перекалібрувати (підказки у вікні: руки вниз 3 с, потім T-поза 3 с)
 .\.venv\Scripts\python.exe hand_tracker.py --camera 1 --backend msmf --calibrate

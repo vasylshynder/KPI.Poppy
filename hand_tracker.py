@@ -9,6 +9,10 @@ hand_tracker.py — повторення рухів рук людини робо
   * руки Poppy повторюють ваші руки (плече вперед/вбік + згин ліктя);
   * руку, яку не видно, Poppy тримає на місці;
   * нікого не видно довше 1 с -> положення за замовчуванням;
+  * з --voice слухає голосові команди (voice_commands.py):
+      stop / freeze — завмерти; start / begin — знову повторювати рухи;
+      calibrate — калібрування; home / reset — положення за замовчуванням, чекає start;
+      arms up / raise — руки вгору, тримає до start або home; wave / hello — помахати;
   * калібрування під ваше тіло (руки вниз, потім T-поза), зберігається у poppy_calib.json.
 
 Встановлення:
@@ -16,6 +20,8 @@ hand_tracker.py — повторення рухів рук людини робо
 
 Запуск:
     python hand_tracker.py                  # вікно + термінал + Poppy
+    python hand_tracker.py --voice --voice-device 3   # + голосові команди (мікрофон 3)
+    python hand_tracker.py --voice --voice-lang uk    # українські команди
     python hand_tracker.py --no-robot       # без Poppy/V-REP, лише перевірка камери
     python hand_tracker.py --calibrate      # пройти калібрування заново
     python hand_tracker.py --camera 1       # інша камера
@@ -753,6 +759,71 @@ def on_frame(hands_data, pose_data=None):
     _set_mode("follow", f"повторює ваші руки ({src})")
 
 # ----------------------------------------------------------------------------
+# Голосові команди (--voice)
+# ----------------------------------------------------------------------------
+WAVE_TIME = 3.0        # скільки секунд махати
+WAVE_FREQ = 1.2        # змахів на секунду
+WAVE_SIDE = "r"        # якою рукою Poppy махає ('l' або 'r')
+
+# Режими: follow — повторює ваші рухи; paused — стоїть на місці;
+#         pose — тримає задану позу; wave — махає рукою
+MODE_UA = {"follow": "повторює рухи", "paused": "СТОП (чекає «start»)",
+           "pose": "тримає позу (скажіть «start»)", "wave": "махає рукою"}
+
+voice_state = {"mode": "follow", "before_wave": "follow", "wave_t0": 0.0, "text": ""}
+
+
+def resume_follow():
+    """Повернення до повторення без ривка: забуваємо старі згладжені кути."""
+    _smooth.clear()
+    _hist.clear()
+
+
+def handle_voice(cmd, heard, calibrator, now):
+    """Виконує голосову команду. Нічого не блокує."""
+    if cmd == "stop":
+        voice_state["mode"] = "paused"
+    elif cmd == "start":
+        resume_follow()
+        voice_state["mode"] = "follow"
+    elif cmd == "calibrate":
+        calibrator.start()
+        resume_follow()
+        voice_state["mode"] = "follow"
+    elif cmd == "home":
+        set_pose(DEFAULT_POSE)
+        voice_state["mode"] = "paused"
+    elif cmd == "arms_up":
+        set_pose({"l_shoulder_y": ARM_UP, "r_shoulder_y": ARM_UP,
+                  "l_shoulder_x": 0, "r_shoulder_x": 0,
+                  "l_elbow_y": 0, "r_elbow_y": 0})
+        voice_state["mode"] = "pose"
+    elif cmd == "wave":
+        if voice_state["mode"] != "wave":
+            voice_state["before_wave"] = "follow" if voice_state["mode"] == "follow" else "paused"
+        voice_state["wave_t0"] = now
+        voice_state["mode"] = "wave"
+    voice_state["text"] = f"голос: «{heard}» -> {cmd}"
+
+
+def wave_step(now):
+    """Один крок помаху: рука піднята і хитається вбік. Викликається щокадру."""
+    t = now - voice_state["wave_t0"]
+    side = WAVE_SIDE
+    side_sign = L_SIDE_SIGN if side == "l" else R_SIDE_SIGN
+    if t > WAVE_TIME:
+        set_pose({f"{side}_shoulder_y": 0, f"{side}_shoulder_x": 0, f"{side}_elbow_y": 0})
+        if voice_state["before_wave"] == "follow":
+            resume_follow()
+        voice_state["mode"] = voice_state["before_wave"]
+        return
+    swing = 25 + 20 * math.sin(2 * math.pi * WAVE_FREQ * t)     # 5..45° вбік
+    _send(f"{side}_shoulder_y", round(ARM_UP * 0.85, 1), smooth=False)
+    _send(f"{side}_shoulder_x", round(side_sign * swing, 1), smooth=False)
+    _send(f"{side}_elbow_y", round(ELBOW_SIGN * 20, 1), smooth=False)
+
+
+# ----------------------------------------------------------------------------
 # Вивід
 # ----------------------------------------------------------------------------
 def print_terminal(hands_data, fps, clear, pose_data=None, note=None):
@@ -823,6 +894,14 @@ def draw_overlay(frame, hands_raw, hands_data, fps):
     cv2.putText(frame, f"FPS {fps:.0f}   q/Esc - exit", (10, 25),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
     draw_motors(frame)
+
+
+def draw_voice(frame):
+    """Режим голосового керування: зелений - повторює рухи, жовтий - ні."""
+    text = f"VOICE: {voice_state['mode'].upper()}"
+    color = (0, 255, 0) if voice_state["mode"] == "follow" else (0, 200, 255)
+    cv2.putText(frame, text, (10, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 4)
+    cv2.putText(frame, text, (10, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
 
 
 def draw_calib(frame, calibrator):
@@ -902,7 +981,12 @@ def main():
                     help="не підключатися до Poppy/V-REP (перевірка камери)")
     ap.add_argument("--no-sound", action="store_true",
                     help="калібрування без звукових сигналів")
+    ap.add_argument("--voice", action="store_true", help="слухати голосові команди")
+    ap.add_argument("--voice-device", type=int, default=None, help="номер мікрофона")
+    ap.add_argument("--voice-lang", choices=["uk", "en"], default="en", help="мова команд")
     args = ap.parse_args()
+    if args.voice_device is not None and not args.voice:
+        ap.error("--voice-device працює лише разом із --voice")
 
     global poppy, SOUND
     SOUND = not args.no_sound
@@ -927,6 +1011,14 @@ def main():
         for lbl, c in CALIB.items():
             print(f"Калібрування {lbl}: нуль ліктя {c['elbow_rest']:.0f}°, "
                   f"нуль вперед {c['flex_rest']:.0f}°, T-поза вбік {c['abduct_t']:.0f}°")
+    voice = None
+    if args.voice:
+        import voice_commands          # лише тут: без --voice Vosk і мікрофон не потрібні
+        voice_commands.set_language(args.voice_lang)
+        voice = voice_commands.VoiceCommands(device=args.voice_device)
+        voice.start()
+        print("Голосові команди: " +
+              ", ".join(p[0] for p in voice_commands.COMMANDS.values()))
     print(f"MediaPipe режим: {detector.mode}. Старт...")
 
     fps, last_t, last_print = 0.0, time.time(), 0.0
@@ -965,21 +1057,35 @@ def main():
                 hands_data.append(data)
                 on_hand_data(data)
             motion.forget_missing({h["label"] for h in hands_data})
+
+            cmd = voice.poll() if voice else None
+            if cmd:
+                handle_voice(cmd, voice.last_heard, calibrator, now)
+
             if calibrator.stage != "idle":
                 raw_now = analyze_pose(pose, apply_cal=False) if pose is not None else None
                 calibrator.update(raw_now, now)     # Poppy стоїть, поки калібруємо
-            else:
+            elif voice_state["mode"] == "wave":
+                wave_step(now)
+            elif voice_state["mode"] == "follow":                    # без --voice завжди так
                 on_frame(hold_hands(hands_data, now), pose_data)     # уся логіка Poppy
+            # paused / pose: Poppy нічого не отримує і стоїть, як стоїть
 
             if now - last_print >= args.interval:
+                note = calibrator.text
+                if voice:
+                    note = " | ".join(t for t in (
+                        note, f"Режим: {MODE_UA[voice_state['mode']]}; {voice_state['text']}") if t)
                 print_terminal(hands_data, fps, clear=not args.no_clear,
-                               pose_data=pose_data, note=calibrator.text or None)
+                               pose_data=pose_data, note=note or None)
                 last_print = now
 
             if not args.no_window:
                 if pose is not None:
                     draw_pose(frame, pose, pose_data)
                 draw_overlay(frame, hands_raw, hands_data, fps)
+                if voice:
+                    draw_voice(frame)
                 draw_calib(frame, calibrator)
                 cv2.imshow("Hand tracker (Poppy)", frame)
                 key = cv2.waitKey(1) & 0xFF
@@ -990,6 +1096,8 @@ def main():
     finally:
         cap.release()
         detector.close()
+        if voice:
+            voice.stop()
         if pose_detector:
             pose_detector.close()
         cv2.destroyAllWindows()

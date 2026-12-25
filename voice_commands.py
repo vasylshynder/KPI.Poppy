@@ -5,7 +5,7 @@ voice_commands.py — голосові команди для Poppy (окреми
 
 Слухає мікрофон, розпізнає короткі українські команди БЕЗ інтернету (Vosk)
 і поки що лише друкує їх у термінал. Poppy не чіпає.
-Пізніше клас VoiceCommands можна підключити до hand_tracker.py.
+Клас VoiceCommands використовує hand_tracker.py з опцією --voice.
 
 Встановлення:
     pip install vosk sounddevice

@@ -52,7 +52,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe hand_tracker.py --camera 0 --backend msmf
 
 # те саме + голосові команди (номер мікрофона: voice_commands.py --list-devices)
-.\.venv\Scripts\python.exe poppy_voice.py --camera 0 --backend msmf --voice-device 3
+.\.venv\Scripts\python.exe hand_tracker.py --camera 0 --backend msmf --voice --voice-device 3
 
 # перекалібрувати: виконуйте підказки у вікні (руки вниз, потім Т-поза)
 .\.venv\Scripts\python.exe hand_tracker.py --camera 0 --backend msmf --calibrate
@@ -62,7 +62,7 @@ python -m venv .venv
 
 - `--no-robot` — без симулятора, лише камера й кути;
 - `--no-pose` — лише кисті;
-- `--no-sound` — калібрування без звукових сигналів, лише підказки на екрані (працює і в `poppy_voice.py`);
+- `--no-sound` — калібрування без звукових сигналів, лише підказки на екрані;
 - `--levels` — гучність мікрофона.
 
 Стійте обличчям до камери на відстані 2–2,5 м. Камера має бути на рівні грудей, світло спереду,
@@ -176,8 +176,7 @@ R посеред пози починає її заново. Замість R м�
 
 | Файл | Призначення |
 |---|---|
-| `hand_tracker.py` | Основна програма: камера → кути → мотори |
-| `poppy_voice.py` | `hand_tracker.py` + голосові команди |
+| `hand_tracker.py` | Основна програма: камера → кути → мотори; з `--voice` слухає голосові команди |
 | `voice_commands.py` | Розпізнавання голосу; можна запускати окремо для перевірки |
 | `list_cameras.py` | Пошук робочої камери |
 | `session.py` | Сесія учасника: запис, нарізка на кліпи, перевірка поз |
@@ -185,6 +184,7 @@ R посеред пози починає її заново. Замість R м�
 | `side_reference.py` | Не використовується: еталонні кути з другої, бічної камери |
 | `test_session.py` | Тести запису й нарізки (без камери, симулятора й мікрофона) |
 | `test_pose_check.py` | Тести перевірки поз |
+| `test_voice.py` | Тести голосових режимів (без мікрофона, камери й робота) |
 | `test_calibration.py` | Тести калібрування |
 | `test_side_reference.py` | Тести бічного еталону й синхронізації за сигналом |
 | `test_joint_limits.py` | Перевірка меж моторів у симуляторі |
@@ -194,7 +194,7 @@ R посеред пози починає її заново. Замість R м�
 Тести:
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v test_session test_pose_check test_calibration test_side_reference
+.\.venv\Scripts\python.exe -m unittest -v test_session test_pose_check test_calibration test_voice test_side_reference
 ```
 
 ## Відомі обмеження
