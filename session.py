@@ -5,6 +5,7 @@
 Окремий крок ще раз, для вже записаної сесії:
   python session.py p1 light1_2m --only split --overwrite    # нарізати заново
   python session.py p1 light1_2m --only check                # лише перевірка поз
+Без звукового сигналу на старті: додайте --no-sound (плескати за підказкою на екрані).
 Без камери: python session.py p1 test --dry-run video.avi
 
 1. record - суцільний запис разом із переходами між позами (для часу встановлення й затримки).
@@ -241,6 +242,11 @@ def make_show(font):
     return show
 
 
+def no_beep(_t):
+    """--no-sound: лише момент, коли на екрані з'являється «Плесніть у долоні!»."""
+    return time.perf_counter()
+
+
 def beep_now(_t):
     """Сигнал в окремому потоці: Beep блокує, а кадри мають читатися без паузи."""
     t = time.perf_counter()
@@ -303,7 +309,7 @@ def record(a):
         def beep(t):
             return t                      # без звуку: моментом сигналу вважаємо перший кадр
     else:
-        show, beep = make_show(cv2.FontFace("sans")), beep_now
+        show, beep = make_show(cv2.FontFace("sans")), no_beep if a.no_sound else beep_now
 
         def read():
             good, frame = cap.read()
@@ -319,7 +325,7 @@ def record(a):
             good, frame = cap.read()
             if not good:
                 sys.exit("Кадр не отримано з камери")
-            key = show(frame, "Enter - старт запису\nпісля сигналу плесніть у долоні", YELLOW)
+            key = show(frame, "Enter - старт запису\nпотім плесніть у долоні, коли скаже екран", YELLOW)
             if key in QUIT:
                 return False
             if key in CONTINUE:
@@ -332,6 +338,7 @@ def record(a):
         "hold_s": a.hold, "transition_s": a.transition,
         "sync_t_mono": None, "fps_measured": None, "fps_nominal": nominal,
         "frames": None, "completed": False, "dry_run": a.dry_run,
+        "sound": not (a.no_sound or a.dry_run),
         "resolution": [w, h], "lux_chest": a.lux, "distance_m": a.distance_m,
         "camera_height_cm": a.camera_height_cm,
         "python": platform.python_version(), "opencv": cv2.__version__,
@@ -641,6 +648,7 @@ def main(argv=None):
     ap.add_argument("--distance-m", type=float)
     ap.add_argument("--camera-height-cm", type=float)
     ap.add_argument("--dry-run", metavar="ВІДЕО", help="кадри з файлу замість камери, без вікна")
+    ap.add_argument("--no-sound", action="store_true", help="без звукового сигналу на старті запису")
     ap.add_argument("--only", choices=["record", "split", "check"],
                     help="лише один крок (за замовчуванням усі три поспіль)")
     ap.add_argument("--overwrite", action="store_true", help="split: перезаписати наявні кліпи")

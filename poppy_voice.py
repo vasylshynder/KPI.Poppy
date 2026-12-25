@@ -19,6 +19,7 @@ poppy_voice.py — hand_tracker.py + голосові команди (окрем
     python poppy_voice.py --camera 1 --backend msmf --voice-device 3
     python poppy_voice.py --voice-lang uk ...      # українські команди
     python poppy_voice.py --no-robot ...           # без V-REP
+    python poppy_voice.py --no-sound ...           # калібрування без звукових сигналів
 
 Вихід: q / Esc у вікні або Ctrl+C.
 """
@@ -114,7 +115,10 @@ def main():
     ap.add_argument("--no-robot", action="store_true", help="без Poppy/V-REP")
     ap.add_argument("--voice-device", type=int, default=None, help="номер мікрофона")
     ap.add_argument("--voice-lang", choices=["uk", "en"], default="en")
+    ap.add_argument("--no-sound", action="store_true",
+                    help="калібрування без звукових сигналів")
     args = ap.parse_args()
+    ht.SOUND = not args.no_sound
 
     if not args.no_robot:
         from poppy_humanoid import PoppyHumanoid

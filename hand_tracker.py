@@ -22,6 +22,7 @@ hand_tracker.py — повторення рухів рук людини робо
     python hand_tracker.py --no-window      # лише термінал
     python hand_tracker.py --no-pose        # без тіла (лише кисті, без ліктів)
     python hand_tracker.py --no-clear       # не очищати термінал, а друкувати підряд
+    python hand_tracker.py --no-sound       # калібрування без звукових сигналів
     python hand_tracker.py --interval 0.2   # як часто оновлювати термінал (сек)
 
 Вихід: клавіша  q  або  Esc  у вікні, або Ctrl+C у терміналі.
@@ -281,8 +282,13 @@ def _apply_cal(label, flex, abduct, elbow):
     return flex, abduct, elbow
 
 
+SOUND = True   # False (--no-sound) - без сигналів, лише підказки на екрані
+
+
 def _beep(times):
     """Короткі сигнали в окремому потоці, щоб не зупиняти кадри (лише Windows)."""
+    if not SOUND:
+        return
     try:
         import winsound
     except ImportError:
@@ -894,9 +900,12 @@ def main():
                     help="як Windows відкриває камеру; для камери телефона спробуйте dshow")
     ap.add_argument("--no-robot", action="store_true",
                     help="не підключатися до Poppy/V-REP (перевірка камери)")
+    ap.add_argument("--no-sound", action="store_true",
+                    help="калібрування без звукових сигналів")
     args = ap.parse_args()
 
-    global poppy
+    global poppy, SOUND
+    SOUND = not args.no_sound
     if not args.no_robot:
         from poppy_humanoid import PoppyHumanoid
         poppy = PoppyHumanoid(simulator='vrep', scene='keep-existing')

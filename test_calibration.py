@@ -72,5 +72,15 @@ class CalibratorTest(unittest.TestCase):
         self.assertEqual(frame[200:].max(), 0)
 
 
+class SoundTest(unittest.TestCase):
+    def test_sound_is_optional(self):
+        """Зі звуком _beep запускає потік із сигналом, з --no-sound - ні."""
+        for sound in (True, False):
+            with mock.patch.object(ht, "SOUND", sound), \
+                    mock.patch.object(ht.threading, "Thread") as thread:
+                ht._beep(1)
+            self.assertEqual(thread.called, sound)
+
+
 if __name__ == "__main__":
     unittest.main()
