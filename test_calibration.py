@@ -118,10 +118,74 @@ class AnglesTest(unittest.TestCase):
 
 class NeedHandsTest(unittest.TestCase):
     def test_only_when_arm_is_hidden(self):
-        arm = lambda *v: {s: {"visible": x} for s, x in zip(("Left", "Right"), v)}
+        arm = lambda *v: {s: {"upper": x} for s, x in zip(("Left", "Right"), v)}
         self.assertFalse(ht.need_hands(arm(True, True)))
         self.assertTrue(ht.need_hands(arm(True, False)))
         self.assertTrue(ht.need_hands(None))
+
+
+class NoWristTest(unittest.TestCase):
+    """Зап'ястя не видно: плече рухається, лікоть 2 с тримається, потім випрямляється."""
+
+    def setUp(self):
+        for d in (ht._smooth, ht._hist, ht._last_sent, ht._arm_seen_t):
+            p = mock.patch.dict(d, clear=True); p.start(); self.addCleanup(p.stop)
+        for p in (mock.patch.dict(ht.CALIB, clear=True), mock.patch.object(ht, "poppy", None),
+                  mock.patch.object(ht, "_last_send_t", 0.0)):
+            p.start(); self.addCleanup(p.stop)
+        self.now = 100.0
+
+    def play(self, elev, seconds, wrist=True, elbow=True, bent=False):
+        pose = arm_pose(elev, 90)
+        for sh, el, wr in ((11, 13, 15), (12, 14, 16)):
+            if bent:                                   # передпліччя вперед
+                pose["world"][wr] = pose["world"][el] + (0, 0, -0.3)
+            pose["vis"][wr], pose["vis"][el] = wrist, elbow
+        for _ in range(int(seconds * 20)):
+            self.now += 0.05
+            ht.follow_arms([], ht.analyze_pose(pose), self.now)
+        return {j: abs(ht._last_sent[f"l_{j}"]) for j in ht.ARM_MOTORS}
+
+    def test_shoulder_moves_elbow_holds(self):
+        start = self.play(60, 2, bent=True)
+        self.assertGreater(start["elbow_y"], 80)
+        moved = self.play(110, 1.5, wrist=False)
+        self.assertAlmostEqual(moved["shoulder_x"], 110, delta=3)
+        self.assertEqual(moved["elbow_y"], start["elbow_y"])
+        self.assertLess(self.play(110, 3, wrist=False)["elbow_y"], 5)
+
+    def test_without_elbow_whole_arm_holds(self):
+        start = self.play(60, 2)
+        self.assertEqual(self.play(110, 1.5, wrist=False, elbow=False), start)
+
+
+class RestCorrectionTest(unittest.TestCase):
+    def test_fades_to_zero_at_90(self):
+        """Нуль лишається нулем, 90° і вище не занижуються, між ними без стрибків і спадів."""
+        for rest in (0.0, 10.0, ht.CAL_ELBOW_MAX):
+            self.assertEqual(ht._minus_rest(rest, rest), 0)
+            self.assertEqual(ht._minus_rest(90.0, rest), 90)
+            self.assertEqual(ht._minus_rest(135.0, rest), 135)
+            v = [ht._minus_rest(a, rest) for a in np.arange(0, 180, 0.1)]
+            self.assertGreaterEqual(min(np.diff(v)), 0)
+            self.assertLess(max(np.diff(v)), 0.25)
+
+
+class MenuTest(unittest.TestCase):
+    def test_choices(self):
+        for calib, second in (({"Left": {}}, "saved"), ({}, "none")):
+            with mock.patch.dict(ht.CALIB, calib, clear=True):
+                items = ht.menu_items()
+            rects = ht.menu_rects(960, 540, 2)
+            pick = lambda key=255, click=None: ht.menu_choice(items, rects, key, click)
+            center = lambda r: ((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
+            self.assertIsNone(pick())
+            self.assertIsNone(pick(click=(5, 5)))            # клік повз кнопки
+            self.assertEqual(pick(ord("1")), "calibrate")
+            self.assertEqual(pick(ord("2")), second)
+            self.assertEqual(pick(click=center(rects[0])), "calibrate")
+            self.assertEqual(pick(click=center(rects[1])), second)
+            self.assertEqual(pick(27), "quit")
 
 
 class SoundTest(unittest.TestCase):

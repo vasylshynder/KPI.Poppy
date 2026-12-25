@@ -633,6 +633,13 @@ def check_session(a):
           f"Перевірте очима {os.path.join(folder, 'pose_check.jpg')}")
     if set(wrong) & set(calib):
         print("УВАГА: калібрувальна поза хибна, тож решті оцінок довіряти не можна.")
+    lost = {"Left": "ліва", "Right": "права"}
+    for side in replay.calibration(folder, a.fps):      # ті самі перевірки, що й під час обробки
+        del lost[side]
+    if lost:
+        print(f"УВАГА: КАЛІБРУВАННЯ НЕ ПРИЙНЯТО ({', '.join(lost.values())} рука): запишіть сесію ще раз.")
+    else:
+        print("Калібрування прийнято для обох рук.")
 
 
 def main(argv=None):

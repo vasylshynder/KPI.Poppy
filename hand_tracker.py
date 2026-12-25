@@ -7,7 +7,7 @@ hand_tracker.py — повторення рухів рук людини робо
   * знаходить тіло (MediaPipe Pose): плечі, лікті, зап'ястя, кути рук;
   * знаходить кисті (MediaPipe Hands) — запасний варіант, коли тіла не видно;
   * руки Poppy повторюють ваші руки (плече вперед/вбік + згин ліктя);
-  * руку, яку не видно, Poppy тримає на місці;
+  * руку, яку не видно, Poppy тримає на місці; не видно лише зап'ястя - рухає саме плече;
   * нікого не видно довше 1 с -> положення за замовчуванням;
   * з --voice слухає голосові команди (voice_commands.py):
       stop / freeze — завмерти; start / begin — знову повторювати рухи;
@@ -19,11 +19,12 @@ hand_tracker.py — повторення рухів рук людини робо
     pip install opencv-python mediapipe numpy
 
 Запуск:
-    python hand_tracker.py                  # вікно + термінал + Poppy
+    python hand_tracker.py                  # меню (калібрувати чи ні), далі вікно + термінал + Poppy
     python hand_tracker.py --voice --voice-device 3   # + голосові команди (мікрофон 3)
     python hand_tracker.py --voice --voice-lang uk    # українські команди
     python hand_tracker.py --no-robot       # без Poppy/V-REP, лише перевірка камери
-    python hand_tracker.py --calibrate      # пройти калібрування заново
+    python hand_tracker.py --calibrate      # одразу калібрувати, без меню
+    python hand_tracker.py --no-menu        # без меню, зі збереженим калібруванням
     python hand_tracker.py --camera 1       # інша камера
     python hand_tracker.py --no-window      # лише термінал
     python hand_tracker.py --no-pose        # без тіла (лише кисті, без ліктів)
@@ -42,6 +43,7 @@ import threading
 import time
 import urllib.request
 from collections import deque
+from datetime import datetime
 
 import cv2
 import numpy as np
@@ -277,12 +279,17 @@ def save_calib():
         json.dump(CALIB, f, ensure_ascii=False, indent=2)
 
 
+def _minus_rest(angle, rest):
+    """Віднімає нуль опущеної руки; поправка плавно спадає до 0 на 90°, бо там модель кут уже не завищує."""
+    return angle if angle >= 90.0 else max(0.0, (angle - rest) * 90.0 / (90.0 - rest))
+
+
 def _apply_cal(label, flex, abduct, elbow):
     """Віднімає ваші нулі і масштабує відведення так, щоб T-поза давала 90°.
     Вище T-пози - окремий масштаб, щоб рука вгору лишалась 180° (інакше «Y» завищується)."""
     c = CALIB[label]
-    flex = max(0.0, flex - c["flex_rest"])
-    elbow = max(0.0, elbow - c["elbow_rest"])
+    flex = _minus_rest(flex, c["flex_rest"])
+    elbow = _minus_rest(elbow, c["elbow_rest"])
     span = c["abduct_t"] - c["abduct_rest"]
     if span > 20 and abduct > c["abduct_t"]:
         abduct = 90.0 + (abduct - c["abduct_t"]) * 90.0 / max(1.0, 180.0 - c["abduct_t"])
@@ -454,6 +461,7 @@ def analyze_pose(pose, apply_cal=True):
     Рахує кути рук людини в градусах.
     Повертає {'Left': {...}, 'Right': {...}}; для кожної руки:
       visible  — чи видно плече, лікоть і зап'ястя;
+      upper    — чи видно плече й лікоть: цього досить, щоб рухати плече Poppy;
       flex     — підняття руки вперед: 0 = вниз, 90 = вперед, 180 = вгору;
       abduct   — відведення вбік:     0 = вниз, 90 = вбік;
       elbow    — згин ліктя:          0 = рука пряма, 90 = зігнута під прямим кутом;
@@ -485,7 +493,8 @@ def analyze_pose(pose, apply_cal=True):
     out = {}
     for person_side, mp_side in names.items():
         s, e, wr = P_SHOULDER[mp_side], P_ELBOW[mp_side], P_WRIST[mp_side]
-        visible = torso_ok and all(_point_ok(pose, i) for i in (s, e, wr))
+        wrist_ok = _point_ok(pose, wr)
+        upper_ok = torso_ok and all(_point_ok(pose, i) for i in (s, e))
         outward = _unit(w[s] - w[P_SHOULDER["Right" if mp_side == "Left" else "Left"]])
 
         upper = _unit(w[e] - w[s])                       # плечова кістка
@@ -509,13 +518,14 @@ def analyze_pose(pose, apply_cal=True):
             if calibrated:
                 flex, abduct, elbow = _apply_cal(person_side, flex, abduct, elbow)
             # Зап'ястя нижче стегон — рука опущена і пряма, що б не показав шум моделі
-            if hips_ok and float(np.dot(w[wr] - hip_mid, down)) > 0:
+            if wrist_ok and hips_ok and float(np.dot(w[wr] - hip_mid, down)) > 0:
                 flex = abduct = elbow = 0.0
             flex = _deadzone(flex, CAL_DEADZONE if calibrated else FLEX_DEADZONE)
             abduct = _deadzone(abduct, CAL_DEADZONE if calibrated else ABDUCT_DEADZONE)
             elbow = _deadzone(elbow, CAL_DEADZONE if calibrated else ELBOW_DEADZONE)
         out[person_side] = {
-            "visible": visible,
+            "visible": upper_ok and wrist_ok,
+            "upper": upper_ok,
             "flex": round(flex, 1),
             "abduct": round(abduct, 1),
             "elbow": round(elbow, 1),
@@ -612,7 +622,7 @@ _smooth = {}           # згладжені кути для режиму пов�
 _hist = {}             # останні цілі для кожного мотора (для медіани)
 _last_sent = {}        # останній надісланий кут для кожного мотора
 _last_send_t = 0.0
-_arm_seen_t = {}       # сторона Poppy ('l'/'r') -> коли востаннє бачили відповідну руку
+_arm_seen_t = {}       # мотор -> коли востаннє бачили відповідну частину руки
 
 
 def _clamp(v, lo, hi):
@@ -679,43 +689,44 @@ def _targets_from_hand(h, side):
 def need_hands(pose_data):
     """Чи шукати кисті: вони лише запасний варіант для руки, якої не видно за точками тіла.
     Пошук кистей забирає близько половини часу на кадр."""
-    return not pose_data or not all(a["visible"] for a in pose_data.values())
+    return not pose_data or not all(a["upper"] for a in pose_data.values())
 
 
 def follow_arms(hands_data, pose_data, now):
     """Руки Poppy повторюють руки людини, які видно на камері.
-    Руку, яку не видно, Poppy не рухає: мотори тримають її останнє положення."""
+    Руку, яку не видно, Poppy не рухає: мотори тримають її останнє положення.
+    Не видно лише зап'ястя - плече рухається далі, а лікоть тримається."""
     global _last_send_t
-    targets, sources, seen, held = {}, [], set(), set()
+    targets, sources, held = {}, [], set()
 
     for label in ("Left", "Right"):
         side = _arm_side(label)
         name_ua = "ліва" if label == "Left" else "права"
         arm = pose_data.get(label) if pose_data else None
         hand = next((h for h in hands_data if h["label"] == label), None)
-        if arm and arm["visible"]:
-            targets.update(_targets_from_pose(arm, side))
-            seen.add(side)
-            sources.append(f"{name_ua}: тіло")
+        if arm and arm["upper"]:
+            both = _targets_from_pose(arm, side)
+            if not arm["visible"]:
+                del both[f"{side}_elbow_y"]      # без зап'ястя згин ліктя невідомий
+            targets.update(both)
+            sources.append(f"{name_ua}: тіло" + ("" if arm["visible"] else " (без зап'ястя)"))
         elif hand is not None:
             targets.update(_targets_from_hand(hand, side))
-            seen.add(side)
             sources.append(f"{name_ua}: кисть")
         else:
-            held_for = now - _arm_seen_t.get(side, now)
+            held_for = now - _arm_seen_t.get(f"{side}_shoulder_y", now)
             sources.append(f"{name_ua}: не видно, " +
                            ("опускаю" if held_for > ARM_HOLD_MAX else "тримаю"))
 
-    # Рука не видна: спершу тримаємо її на місці ARM_HOLD_MAX с,
+    # Рука (або лише лікоть) не видна: спершу тримаємо її на місці ARM_HOLD_MAX с,
     # потім плавно опускаємо в default (щоб не залишалась піднятою назавжди)
     for side in ("l", "r"):
-        if side in seen:
-            _arm_seen_t[side] = now
-            continue
-        lowering = now - _arm_seen_t.get(side, now) > ARM_HOLD_MAX
         for joint in ARM_MOTORS:
             name = f"{side}_{joint}"
-            if lowering:
+            if name in targets:
+                _arm_seen_t[name] = now
+                continue
+            if now - _arm_seen_t.get(name, now) > ARM_HOLD_MAX:
                 targets[name] = DEFAULT_POSE[name]
             else:
                 targets[name] = _smooth.get(name, _last_sent.get(name, DEFAULT_POSE[name]))
@@ -753,7 +764,7 @@ def on_frame(hands_data, pose_data=None):
     """Викликається ОДИН раз на кадр з усіма руками і позою. Уся логіка Poppy тут."""
     global _last_seen
     now = time.time()
-    body_visible = bool(pose_data) and any(a["visible"] for a in pose_data.values())
+    body_visible = bool(pose_data) and any(a["upper"] for a in pose_data.values())
 
     # 1. Нічого немає -> default
     if not hands_data and not body_visible:
@@ -851,14 +862,17 @@ def print_terminal(hands_data, fps, clear, pose_data=None, note=None):
                 lines.append(f"  {side} рука (тіло): вперед {a['flex']:5.1f}°  "
                              f"вбік {a['abduct']:5.1f}°  лікоть {a['elbow']:5.1f}° "
                              f"(сирий {a['elbow_raw']:5.1f}°)")
+            elif a["upper"]:
+                lines.append(f"  {side} рука (тіло): вперед {a['flex']:5.1f}°  "
+                             f"вбік {a['abduct']:5.1f}°  зап'ястя не видно, лікоть не рухаю")
             else:
-                lines.append(f"  {side} рука (тіло): не видно плеча/ліктя/зап'ястя")
+                lines.append(f"  {side} рука (тіло): не видно плеча або ліктя")
     else:
         lines.append("  Тіло не знайдено (відійдіть, щоб було видно плечі й лікті)")
     if pose_data and not pose_data["Left"]["hips"]:
         lines.append("  (стегна поза кадром: кути рахуються від вертикалі)")
-    if pose_data and not any(a["visible"] for a in pose_data.values()):
-        lines.append("  ! Руки поза кадром: мають бути видні обидва плечі, лікті й зап'ястя")
+    if pose_data and not any(a["upper"] for a in pose_data.values()):
+        lines.append("  ! Руки поза кадром: мають бути видні обидва плечі й лікті")
     if not need_hands(pose_data):
         lines.append("  Кисті не шукаю: обидві руки видно за точками тіла.")
     elif not hands_data:
@@ -971,6 +985,93 @@ def hold_hands(hands_data, now):
 
 
 # ----------------------------------------------------------------------------
+# Стартове меню: калібруватися чи взяти збережене калібрування
+# ----------------------------------------------------------------------------
+WINDOW = "Hand tracker (Poppy)"
+
+
+def menu_items():
+    """[(вибір, напис, пояснення)] - кнопки меню зверху вниз; клавіші 1, 2."""
+    items = [("calibrate", "1  Калібрувати", "близько 30 с: руки вниз, потім Т-поза")]
+    if CALIB:
+        saved = ""
+        if os.path.exists(CALIB_FILE):
+            saved = f"від {datetime.fromtimestamp(os.path.getmtime(CALIB_FILE)):%d.%m.%Y %H:%M}; "
+        items.append(("saved", "2  Взяти збережене", saved + "якщо людина й камера ті самі"))
+    else:
+        items.append(("none", "2  Без калібрування", "збереженого немає; кути будуть менш точні"))
+    return items
+
+
+def menu_rects(w, h, n):
+    """Прямокутники кнопок (x0, y0, x1, y1) у пікселях кадру."""
+    bh, gap = int(h * 0.22), int(h * 0.05)
+    return [(int(w * 0.12), int(h * 0.28) + k * (bh + gap),
+             int(w * 0.88), int(h * 0.28) + k * (bh + gap) + bh) for k in range(n)]
+
+
+def menu_choice(items, rects, key, click):
+    """Вибір за клавішею або кліком; "quit" - вихід; None - ще не вибрано."""
+    if key in (ord("q"), 27):
+        return "quit"
+    for k, (item, (x0, y0, x1, y1)) in enumerate(zip(items, rects)):
+        if key == ord("1") + k or (click and x0 <= click[0] <= x1 and y0 <= click[1] <= y1):
+            return item[0]
+    return None
+
+
+def draw_menu(frame, items, rects):
+    h, w = frame.shape[:2]
+    frame[:] = frame // 3                # камеру видно, але текст читається
+    font, white = cv2.FontFace("sans"), (255, 255, 255)
+    big = min(h // 14, w // 24)
+    small = int(big * 0.65)
+    cv2.putText(frame, "Робити калібрування?", (rects[0][0], int(h * 0.18)), white, font,
+                int(big * 1.3), 700)
+    for (_, title, hint), (x0, y0, x1, y1) in zip(items, rects):
+        cv2.rectangle(frame, (x0, y0), (x1, y1), (90, 60, 20), -1)
+        cv2.rectangle(frame, (x0, y0), (x1, y1), (0, 255, 255), 2)
+        mid = (y0 + y1) // 2
+        cv2.putText(frame, title, (x0 + 20, mid - small // 4), (0, 255, 255), font, big, 700)
+        cv2.putText(frame, hint, (x0 + 20, mid + int(small * 1.4)), white, font, small, 500)
+    cv2.putText(frame, "Натисніть 1 або 2 чи клацніть мишею.  Esc - вихід",
+                (rects[0][0], int(h * 0.92)), white, font, small, 500)
+
+
+def start_menu(cap, mirror=True):
+    """Показує меню поверх камери, доки не вибрано. Poppy тим часом стоїть.
+    Повертає "calibrate", "saved", "none" або "quit"."""
+    clicks, items = [], menu_items()
+    print("Виберіть у вікні: 1 - калібрувати, 2 - " +
+          ("взяти збережене." if CALIB else "без калібрування."))
+    cv2.namedWindow(WINDOW)
+    cv2.setMouseCallback(WINDOW, lambda event, x, y, *_:
+                         clicks.append((x, y)) if event == cv2.EVENT_LBUTTONDOWN else None)
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                print("Кадр не отримано з камери.")
+                return "quit"
+            if mirror:
+                frame = cv2.flip(frame, 1)
+            rects = menu_rects(frame.shape[1], frame.shape[0], len(items))
+            draw_menu(frame, items, rects)
+            cv2.imshow(WINDOW, frame)
+            choice = menu_choice(items, rects, cv2.waitKey(1) & 0xFF,
+                                 clicks.pop(0) if clicks else None)
+            if choice:
+                return choice
+            if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:   # закрили хрестиком
+                return "quit"
+    finally:
+        try:
+            cv2.setMouseCallback(WINDOW, lambda *_: None)
+        except cv2.error:
+            pass                         # вікно вже закрите
+
+
+# ----------------------------------------------------------------------------
 # Головний цикл
 # ----------------------------------------------------------------------------
 def main():
@@ -987,7 +1088,9 @@ def main():
     ap.add_argument("--no-pose", action="store_true",
                     help="не шукати тіло (лікті); руки Poppy — лише за кистю")
     ap.add_argument("--calibrate", action="store_true",
-                    help="пройти калібрування (руки вниз, потім T-поза)")
+                    help="одразу калібрувати, без меню (руки вниз, потім T-поза)")
+    ap.add_argument("--no-menu", action="store_true",
+                    help="без меню: взяти збережене калібрування, а якщо його немає - калібрувати")
     ap.add_argument("--backend", choices=["auto", "dshow", "msmf"], default="auto",
                     help="як Windows відкриває камеру; для камери телефона спробуйте dshow")
     ap.add_argument("--no-robot", action="store_true",
@@ -1018,24 +1121,33 @@ def main():
     pose_detector = None if args.no_pose else PoseDetector()
     motion = MotionTracker()
     calibrator = Calibrator()
-    if pose_detector is not None and (args.calibrate or not load_calib()):
-        calibrator.start()
-    elif CALIB:
-        for lbl, c in CALIB.items():
-            print(f"Калібрування {lbl}: нуль ліктя {c['elbow_rest']:.0f}°, "
-                  f"нуль вперед {c['flex_rest']:.0f}°, T-поза вбік {c['abduct_t']:.0f}°")
     voice = None
-    if args.voice:
-        import voice_commands          # лише тут: без --voice Vosk і мікрофон не потрібні
-        voice_commands.set_language(args.voice_lang)
-        voice = voice_commands.VoiceCommands(device=args.voice_device)
-        voice.start()
-        print("Голосові команди: " +
-              ", ".join(p[0] for p in voice_commands.COMMANDS.values()))
-    print(f"MediaPipe режим: {detector.mode}. Старт...")
-
-    fps, last_t, last_print = 0.0, time.time(), 0.0
     try:
+        if pose_detector is not None:
+            load_calib()
+            if args.calibrate:
+                choice = "calibrate"
+            elif args.no_menu or args.no_window:
+                choice = "saved" if CALIB else "calibrate"
+            else:
+                choice = start_menu(cap, mirror=not args.no_mirror)
+            if choice == "quit":
+                return
+            if choice == "calibrate":
+                calibrator.start()
+            for lbl, c in CALIB.items() if choice == "saved" else ():
+                print(f"Калібрування {lbl}: нуль ліктя {c['elbow_rest']:.0f}°, "
+                      f"нуль вперед {c['flex_rest']:.0f}°, T-поза вбік {c['abduct_t']:.0f}°")
+        if args.voice:
+            import voice_commands      # лише тут: без --voice Vosk і мікрофон не потрібні
+            voice_commands.set_language(args.voice_lang)
+            voice = voice_commands.VoiceCommands(device=args.voice_device)
+            voice.start()
+            print("Голосові команди: " +
+                  ", ".join(p[0] for p in voice_commands.COMMANDS.values()))
+        print(f"MediaPipe режим: {detector.mode}. Старт...")
+
+        fps, last_t, last_print = 0.0, time.time(), 0.0
         while True:
             ok, frame = cap.read()
             if not ok:
@@ -1100,7 +1212,7 @@ def main():
                 if voice:
                     draw_voice(frame)
                 draw_calib(frame, calibrator)
-                cv2.imshow("Hand tracker (Poppy)", frame)
+                cv2.imshow(WINDOW, frame)
                 key = cv2.waitKey(1) & 0xFF
                 if key in (ord("q"), 27):
                     break

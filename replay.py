@@ -18,7 +18,7 @@ ht.time = clock
 
 VARIANTS = {
     "full": {},
-    "depth0.5": {"DEPTH_TRUST": 0.5},
+    "depth0.3": {"DEPTH_TRUST": 0.3}, "depth0.5": {"DEPTH_TRUST": 0.5}, "depth0.7": {"DEPTH_TRUST": 0.7},
     "no_calib": {},                # без калібрування; мертва зона 20/20/25° (як у програмі)
     "no_calib_dz8": {              # без калібрування, але мертва зона та сама, що в full
         "FLEX_DEADZONE": ht.CAL_DEADZONE, "ABDUCT_DEADZONE": ht.CAL_DEADZONE,
@@ -75,13 +75,23 @@ def detect(name, live_fps):
                 out.writerow([fr["frame"], fr["t"], j, *p["img"][j], *p["world"][j], p["vis"][j]])
     return frames
 
+def phases(name):
+    """{номер кадру: фаза} з <кліп>_time.csv; {} - якщо файлу немає."""
+    if not os.path.exists(name + "_time.csv"):
+        return {}
+    with open(name + "_time.csv", newline="") as f:
+        return {int(r["frame"]): r.get("phase", "") for r in csv.DictReader(f)}
+
 def calibration(folder, live_fps):
-    """Калібрування учасника з записів calib_rest і calib_t."""
+    """Калібрування учасника з утримання поз calib_rest і calib_t (без переходу, як у програмі).
+    Рахується з поточним ht.DEPTH_TRUST: для іншої глибини нулі інші."""
     med = {}
     for stage in ("calib_rest", "calib_t"):
         rows = {"Left": [], "Right": []}
-        for fr in detect(os.path.join(folder, stage + "_r1"), live_fps):
-            if fr["pose"] is None:
+        name = os.path.join(folder, stage + "_r1")
+        phase = phases(name)
+        for fr in detect(name, live_fps):
+            if fr["pose"] is None or (phase and phase.get(fr["frame"]) != "hold"):
                 continue
             raw = ht.analyze_pose(fr["pose"], apply_cal=False)
             for side, a in raw.items():
@@ -98,8 +108,9 @@ def calibration(folder, live_fps):
             continue
         calib[side] = {"flex_rest": float(rf), "abduct_rest": float(ra),
                        "elbow_rest": float(re_), "abduct_t": float(ta)}
-    with open(os.path.join(folder, "calib.json"), "w") as f:
-        json.dump(calib, f, indent=2)
+    if ht.DEPTH_TRUST == DEFAULTS["DEPTH_TRUST"]:
+        with open(os.path.join(folder, "calib.json"), "w") as f:
+            json.dump(calib, f, indent=2)
     return calib
 
 def reset():
@@ -160,16 +171,14 @@ def main():
                       "visible", "ref_flex", "ref_abduct", "ref_elbow",
                       "raw_flex", "raw_abduct", "raw_elbow", "flex", "abduct", "elbow",
                       *["cmd_" + j for j in JOINTS], *["present_" + j for j in JOINTS],
-                      "ref_source", "pose_ok"])
+                      "ref_source", "pose_ok", "phase"])
         for name in names:
             folder, rec = os.path.split(name)
             pose, rep = rec.rsplit("_r", 1)
             if pose.startswith("calib"):
                 continue
             person, condition = os.path.normpath(folder).split(os.sep)[-2:]
-            if folder not in calibs:
-                calibs[folder] = calibration(folder, a.fps)
-            frames = detect(name, a.fps)
+            frames, phase = detect(name, a.fps), phases(name)
             ref = reference(pose, rep, load_reference(folder))
             pose_ok = load_pose_ok(folder)
             print(name, len(frames))
@@ -178,9 +187,12 @@ def main():
                     continue
                 for k, v in DEFAULTS.items():
                     setattr(ht, k, changes.get(k, v))
+                key = (folder, ht.DEPTH_TRUST)       # нулі залежать від глибини
+                if key not in calibs:
+                    calibs[key] = calibration(folder, a.fps)
                 ht.CALIB.clear()
                 if not variant.startswith("no_calib"):
-                    ht.CALIB.update(calibs[folder])
+                    ht.CALIB.update(calibs[key])
                 reset()
                 if a.robot:
                     for motor, pos in ht.DEFAULT_POSE.items():
@@ -208,7 +220,7 @@ def main():
                             *[ht._last_sent.get(f"{m}_{j}", "") for j in JOINTS],
                             *[getattr(ht.poppy, f"{m}_{j}").present_position if a.robot else ""
                               for j in JOINTS], ref[3],
-                            pose_ok.get((pose, rep, side), "")])
+                            pose_ok.get((pose, rep, side), ""), phase.get(fr["frame"], "")])
     print("Готово:", out_name)
 
 if __name__ == "__main__":

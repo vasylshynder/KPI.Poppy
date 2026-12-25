@@ -8,4 +8,6 @@ vosk-model-*/
 data/
 voice/
 results*.csv
+measurements.csv
+ablation.csv
 *_raw.npy
