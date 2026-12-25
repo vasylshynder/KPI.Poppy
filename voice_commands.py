@@ -63,6 +63,12 @@ COMMANDS_EN = {
     "wave":      ["wave", "hello"],
     "arms_up":   ["arms up", "raise"],
 }
+# Слова-приманки: не команди, але схожі на них або часті в розмові. Без них Vosk змушений
+# підганяти будь-який звук під команду, і «hold on» чи «hmm» стають «home».
+DECOYS_EN = ["phone", "whole", "own", "hum", "come", "no", "know", "go", "who", "on", "one", "the",
+             "a", "and", "is", "to", "you", "hold", "good", "yes", "what", "this", "that", "it",
+             "we", "he", "oh", "okay", "hello there", "stand", "some", "room", "more"]
+DECOYS = []              # для української поки немає; перемикається в set_language()
 COMMANDS = COMMANDS_UK   # активний словник; перемикається в set_language()
 COMMAND_UA = {
     "stop": "СТОП — заморозити Poppy",
@@ -74,6 +80,7 @@ COMMAND_UA = {
 }
 BLOCK_SEC = 0.1  # розмір шматка звуку: менше = швидша реакція
 MAX_LAG_SEC = 1.5  # якщо розпізнавання відстає більше, старий звук відкидається
+STABLE_BLOCKS = 5  # команда має протриматися стільки шматків звуку поспіль (0,5 с), щоб спрацювати
 COOLDOWN = 1.5   # с: та сама команда не спрацює двічі поспіль швидше за це
 
 
@@ -89,11 +96,18 @@ def match_command(text):
     return None
 
 
+def exact_command(text):
+    """Команда, лише якщо почуто саме її і нічого більше: «home» - так, «go home» - ні."""
+    text = text.lower().strip()
+    return next((cmd for cmd, phrases in COMMANDS.items() if text in phrases), None)
+
+
 def set_language(lang):
     """Перемикає словник команд і модель: 'uk' або 'en'."""
-    global COMMANDS, MODEL_NAME
+    global COMMANDS, DECOYS, MODEL_NAME
     MODEL_NAME = MODELS[lang]
     COMMANDS = COMMANDS_EN if lang == "en" else COMMANDS_UK
+    DECOYS = DECOYS_EN if lang == "en" else []
 
 
 def ensure_model(path):
@@ -162,6 +176,7 @@ class VoiceCommands:
         self._audio = queue.Queue()
         self._running = False
         self._last = {}            # команда -> час останнього спрацювання
+        self._partial, self._stable = "", 0   # проміжний текст і скільки шматків він тримається
         self.last_heard = ""       # які саме слова почуто для останньої команди
 
     def start(self):
@@ -210,6 +225,7 @@ class VoiceCommands:
         if missing:
             print("Модель НЕ знає цих фраз, вони не спрацюють:\n  " + "\n  ".join(missing))
             print("Замініть їх у словнику COMMANDS на інші слова.\n")
+        phrases += [p for p in DECOYS if all(known(w) is not False for w in p.split())]
         phrases.append("[unk]")
         self._rec = KaldiRecognizer(model, rate, json.dumps(phrases, ensure_ascii=False))
         print(f"Мікрофон: {sd.query_devices(self.device, 'input')['name']}, {rate} Гц")
@@ -222,7 +238,7 @@ class VoiceCommands:
         self._audio.put(bytes(data))
 
     def _loop(self):
-        last_level_t, last_partial = 0.0, ""
+        last_level_t = 0.0
         got_audio = False
         while self._running:
             try:
@@ -240,7 +256,7 @@ class VoiceCommands:
                 while not self._audio.empty():
                     self._audio.get_nowait(); dropped += 1
                 self._rec.Reset()
-                last_partial = ""
+                self._partial, self._stable = "", 0
                 if self.levels:
                     print(f"  (не встигаю: відкинуто {dropped * BLOCK_SEC:.1f} с звуку)")
                 continue
@@ -251,34 +267,31 @@ class VoiceCommands:
                 bar = "#" * int(min(40, level / 50))
                 print(f"  гучність {level:6.0f} |{bar}")
                 last_level_t = time.time()
-            if self._rec.AcceptWaveform(data):
-                raw = json.loads(self._rec.Result()).get("text", "")
-                heard_unk = "[unk]" in raw
-                text = raw.replace("[unk]", "").strip()
-                # Ця модель іноді віддає порожній підсумок, хоча проміжний результат
-                # був правильний, — тоді беремо останній проміжний
-                if not text and last_partial:
-                    text = last_partial
-                    src = "проміжний"
-                else:
-                    src = "підсумок"
-                if self.debug and text and not match_command(text):
-                    print(f"  (почув «{text}» — не команда)")
-                elif self.debug and not text and heard_unk:
-                    print("  (почув щось, але це не слово зі списку команд)")
+            self.recognize(data)
+
+    def recognize(self, data):
+        """Один шматок звуку. Команда спрацьовує, якщо почуто лише її і текст не змінюється
+        STABLE_BLOCKS шматків поспіль (або фразу закінчено): початок чужого слова часто
+        на мить схожий на команду."""
+        if self._rec.AcceptWaveform(data):
+            # Модель іноді віддає порожній підсумок, хоча проміжний результат був
+            # правильний, - тоді беремо останній проміжний
+            text = json.loads(self._rec.Result()).get("text", "").strip() or self._partial
+            self._partial, self._stable = "", 0
+            if exact_command(text):
                 self.feed_text(text)
-                last_partial = ""
-            else:
-                partial = json.loads(self._rec.PartialResult()).get("partial", "")
-                partial = partial.replace("[unk]", "").strip()
-                if partial and partial != last_partial:
-                    last_partial = partial
-                    # Команда вже чутна -> виконуємо одразу і слухаємо з нуля,
-                    # щоб наступні слова не "переписали" її
-                    if match_command(partial):
-                        self.feed_text(partial)
-                        self._rec.Reset()
-                        last_partial = ""
+            elif self.debug and text:
+                print(f"  (почув «{text}» - не команда)")
+            return
+        partial = json.loads(self._rec.PartialResult()).get("partial", "").strip()
+        if not partial:
+            return
+        self._stable = self._stable + 1 if partial == self._partial else 1
+        self._partial = partial
+        if self._stable >= STABLE_BLOCKS and exact_command(partial):
+            self.feed_text(partial)
+            self._rec.Reset()          # слухаємо з нуля
+            self._partial, self._stable = "", 0
 
     def feed_text(self, text):
         """Обробити готовий текст (з мікрофона або введений з клавіатури)."""

@@ -188,6 +188,8 @@ DEPTH_TRUST = 1.0      # наскільки вірити глибині (від�
 CAL_ELBOW_MAX = 45     # калібрування: більший згин у позі "руки вниз" = людина не в позі. Пряму руку модель
                        # full бачить зігнутою на 24-35°, а зігнуту під прямим кутом - на 65° і більше
 FRAME_MARGIN = 0.02    # точка ближче до краю кадру, ніж це, вважається поза кадром
+UP_BLEND_FROM = 150    # рука піднята вище цього кута: "вбік" починає плавно переходити в "вгору"
+UP_BLEND_TO = 175      # тут рука вже просто вгору
 ANGLE_SMOOTH_N = 5     # скільки останніх кадрів усереднювати (медіана)
 
 
@@ -276,12 +278,15 @@ def save_calib():
 
 
 def _apply_cal(label, flex, abduct, elbow):
-    """Віднімає ваші нулі і масштабує відведення так, щоб T-поза давала 90°."""
+    """Віднімає ваші нулі і масштабує відведення так, щоб T-поза давала 90°.
+    Вище T-пози - окремий масштаб, щоб рука вгору лишалась 180° (інакше «Y» завищується)."""
     c = CALIB[label]
     flex = max(0.0, flex - c["flex_rest"])
     elbow = max(0.0, elbow - c["elbow_rest"])
     span = c["abduct_t"] - c["abduct_rest"]
-    if span > 20:
+    if span > 20 and abduct > c["abduct_t"]:
+        abduct = 90.0 + (abduct - c["abduct_t"]) * 90.0 / max(1.0, 180.0 - c["abduct_t"])
+    elif span > 20:
         abduct = max(0.0, (abduct - c["abduct_rest"]) * 90.0 / span)
     else:
         abduct = max(0.0, abduct - c["abduct_rest"])
@@ -307,8 +312,8 @@ class Calibrator:
     """Руки вниз, пауза, T-поза; рахує медіани кутів. Якщо спробу відхилено - починає знову.
     Сигнали: 1 - тримайте руки вниз, 2 - піднімайте в T-позу, 1 - тримайте, 3 - готово."""
     STAGE_TIME = 3.0
-    PREP_TIME = 6.0        # час, щоб стати в кадр перед кожною спробою
-    TPREP_TIME = 3.0       # час, щоб підняти руки в T-позу
+    PREP_TIME = 15.0       # час, щоб стати в кадр перед кожною спробою
+    TPREP_TIME = 6.0       # час, щоб підняти руки в T-позу
     MSG_TIME = 5.0         # скільки показувати підсумкове повідомлення
     MAX_TRIES = 3
 
@@ -490,11 +495,11 @@ def analyze_pose(pose, apply_cal=True):
         flex = elev * max(0.0, math.cos(phi))
         abduct = elev * max(0.0, math.sin(phi))
         # Біля вертикалі напрямок "вперед/вбік" стає невизначеним (рука дивиться
-        # вгору), тож від 140° до 175° плавно переводимо все в підняття вгору.
-        if elev > 140:
-            t = min(1.0, (elev - 140.0) / 35.0)
+        # вгору), тож від UP_BLEND_FROM до UP_BLEND_TO плавно переводимо все в підняття вгору.
+        if elev > UP_BLEND_FROM:
+            t = min(1.0, (elev - UP_BLEND_FROM) / (UP_BLEND_TO - UP_BLEND_FROM))
             flex = flex * (1 - t) + elev * t
-            abduct = min(abduct, 90.0) * (1 - t)
+            abduct = abduct * (1 - t)
         elbow = 180.0 - angle_at(w[s], w[e], w[wr])
         elbow_raw = elbow
 
@@ -669,6 +674,12 @@ def _targets_from_hand(h, side):
         f"{side}_shoulder_x": side_sign * SIDE_MAX * out,
         f"{side}_elbow_y": DEFAULT_POSE[f"{side}_elbow_y"],
     }
+
+
+def need_hands(pose_data):
+    """Чи шукати кисті: вони лише запасний варіант для руки, якої не видно за точками тіла.
+    Пошук кистей забирає близько половини часу на кадр."""
+    return not pose_data or not all(a["visible"] for a in pose_data.values())
 
 
 def follow_arms(hands_data, pose_data, now):
@@ -848,7 +859,9 @@ def print_terminal(hands_data, fps, clear, pose_data=None, note=None):
         lines.append("  (стегна поза кадром: кути рахуються від вертикалі)")
     if pose_data and not any(a["visible"] for a in pose_data.values()):
         lines.append("  ! Руки поза кадром: мають бути видні обидва плечі, лікті й зап'ястя")
-    if not hands_data:
+    if not need_hands(pose_data):
+        lines.append("  Кисті не шукаю: обидві руки видно за точками тіла.")
+    elif not hands_data:
         lines.append("  Кисті не знайдено.")
     for h in hands_data:
         side = "Ліва" if h["label"] == "Left" else "Права"
@@ -1038,9 +1051,9 @@ def main():
                 fps = 0.9 * fps + 0.1 * (1.0 / dt) if fps else 1.0 / dt
 
             h_img, w_img = frame.shape[:2]
-            hands_raw = detector.process(frame)
             pose = pose_detector.process(frame) if pose_detector else None
             pose_data = analyze_pose(pose) if pose is not None else None
+            hands_raw = detector.process(frame) if need_hands(pose_data) else []
 
             hands_data = []
             for raw in hands_raw:

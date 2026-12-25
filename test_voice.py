@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Тести голосових режимів hand_tracker.py (без мікрофона, камери й робота).
+"""Тести голосових режимів і фільтра команд (без мікрофона, камери й робота).
 Запуск: python -m unittest -v test_voice"""
-import unittest
+import json, unittest
 from unittest import mock
 import hand_tracker as ht
 import voice_commands
@@ -48,6 +48,46 @@ class VoiceModesTest(unittest.TestCase):
             ht.wave_step(11.0 + ht.WAVE_TIME + 0.1)
             self.assertEqual(ht.voice_state["mode"], after)
             self.assertEqual(ht._last_sent["r_shoulder_y"], 0)
+
+
+class FilterTest(unittest.TestCase):
+    """recognize() з підставним розпізнавачем: які проміжні тексти стають командою."""
+    def setUp(self):
+        voice_commands.set_language("en")
+        self.addCleanup(voice_commands.set_language, "uk")
+
+    def hear(self, *partials, final=None):
+        v = voice_commands.VoiceCommands()
+        v._rec = mock.Mock()
+        for p in partials:
+            v._rec.AcceptWaveform.return_value = False
+            v._rec.PartialResult.return_value = json.dumps({"partial": p})
+            v.recognize(b"")
+        if final is not None:
+            v._rec.AcceptWaveform.return_value = True
+            v._rec.Result.return_value = json.dumps({"text": final})
+            v.recognize(b"")
+        return v.poll()
+
+    def test_stable_command(self):
+        n = voice_commands.STABLE_BLOCKS
+        self.assertEqual(self.hear(*["home"] * n), "home")
+        self.assertIsNone(self.hear(*["home"] * (n - 1)))
+        self.assertIsNone(self.hear(*["home"] * (n - 1), "home the"))
+
+    def test_final_result(self):
+        self.assertEqual(self.hear("stop", final="stop"), "stop")
+        self.assertEqual(self.hear("stop", final=""), "stop")       # порожній підсумок
+        self.assertIsNone(self.hear("home", final="home phone"))
+
+    def test_only_whole_phrase(self):
+        for text in ("go home", "home [unk]", "[unk]", "phone", ""):
+            self.assertIsNone(self.hear(*[text] * 10, final=text), text)
+        self.assertEqual(self.hear(final="arms up"), "arms_up")
+
+    def test_decoys_are_not_commands(self):
+        for word in voice_commands.DECOYS_EN:
+            self.assertIsNone(voice_commands.exact_command(word), word)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Тести калібрування hand_tracker.py (без камери, звуку й робота).
 Запуск: python -m unittest -v test_calibration"""
-import unittest
+import math, unittest
 from unittest import mock
 import numpy as np
 import hand_tracker as ht
@@ -21,7 +21,7 @@ class CalibratorTest(unittest.TestCase):
         self.c = ht.Calibrator()
         self.c.start()
 
-    def play(self, pose, limit=60):
+    def play(self, pose, limit=120):
         """pose(етап, номер спроби) -> кути обох рук або None. Повертає пройдені етапи."""
         seen, end = [self.c.stage], self.now + limit
         while self.c.stage != "idle" and self.now < end:
@@ -70,6 +70,58 @@ class CalibratorTest(unittest.TestCase):
         ht.draw_calib(frame, self.c)
         self.assertGreater(frame[:100].max(), 0)
         self.assertEqual(frame[200:].max(), 0)
+
+
+def arm_pose(elev, side):
+    """Поза з обома прямими руками: elev - підняття (0 вниз, 180 вгору), side - 0 вперед, 90 вбік."""
+    w = np.zeros((33, 3))
+    w[0] = (0, -0.3, -0.2)                                # ніс: попереду (z від камери)
+    e, s = math.radians(elev), math.radians(side)
+    for sign, (sh, el, wr, hip) in ((1, (11, 13, 15, 23)), (-1, (12, 14, 16, 24))):
+        w[sh], w[hip] = (0.2 * sign, 0, 0), (0.2 * sign, 0.5, 0)
+        d = np.array([math.sin(e) * math.sin(s) * sign, math.cos(e), -math.sin(e) * math.cos(s)])
+        w[el], w[wr] = w[sh] + 0.3 * d, w[sh] + 0.6 * d
+    return {"world": w, "img": np.full((33, 3), 0.5), "vis": np.ones(33)}
+
+
+class AnglesTest(unittest.TestCase):
+    CAL = {s: {"flex_rest": 5.0, "abduct_rest": 10.0, "elbow_rest": 25.0, "abduct_t": 85.0}
+           for s in ("Left", "Right")}
+
+    def angles(self, elev, side):
+        with mock.patch.dict(ht.CALIB, self.CAL, clear=True):
+            a = ht.analyze_pose(arm_pose(elev, side))
+        self.assertEqual(a["Left"]["abduct"], a["Right"]["abduct"])
+        return a["Left"]
+
+    def test_y_pose_is_sideways(self):
+        """«Y» біля 145° раніше ставала відведенням 90° і підняттям уперед."""
+        for elev in (130, 139, 141, 145, 150):
+            a = self.angles(elev, 90)
+            self.assertAlmostEqual(a["abduct"], elev, delta=6)
+            self.assertLess(a["flex"], 10)
+
+    def test_no_jumps(self):
+        """Плавний рух руки вгору не дає стрибків, хоч би куди вона дивилась."""
+        for side in (0, 45, 70, 90):
+            seq = [self.angles(e, side) for e in np.arange(60, 175, 0.1)]
+            for key in ("flex", "abduct"):
+                steps = np.abs(np.diff([a[key] for a in seq]))
+                self.assertLess(steps.max(), 2.5, (side, key))   # було до 45 на 140°
+
+    def test_straight_up_and_t(self):
+        self.assertAlmostEqual(self.angles(85, 90)["abduct"], 90, delta=1)
+        up = self.angles(176, 90)
+        self.assertEqual(up["abduct"], 0)
+        self.assertGreater(up["flex"], 165)
+
+
+class NeedHandsTest(unittest.TestCase):
+    def test_only_when_arm_is_hidden(self):
+        arm = lambda *v: {s: {"visible": x} for s, x in zip(("Left", "Right"), v)}
+        self.assertFalse(ht.need_hands(arm(True, True)))
+        self.assertTrue(ht.need_hands(arm(True, False)))
+        self.assertTrue(ht.need_hands(None))
 
 
 class SoundTest(unittest.TestCase):
