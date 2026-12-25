@@ -5,7 +5,6 @@ build/
 .vscode/
 *.task
 vosk-model-*/
-hand_tracker_backup.py
 data/
 voice/
 results*.csv

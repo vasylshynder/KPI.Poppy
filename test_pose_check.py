@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Тести pose_check.py і pose_ok у replay.py (без камери й MediaPipe).
+"""Тести перевірки поз у session.py і pose_ok у replay.py (без камери й MediaPipe).
 Запуск: python -m unittest -v test_pose_check"""
 import csv, math, os, tempfile, unittest
 from unittest import mock
 import numpy as np
-import pose_check as pc
 import replay
+import session as pc
 
 
 def person(flex=0, side=0, elbow=0, tilt=0):
@@ -100,7 +100,7 @@ class ReplayPoseOkTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(replay.load_pose_ok(d), {})
             with open(os.path.join(d, "pose_check.csv"), "w", newline="", encoding="utf-8") as f:
-                out = csv.DictWriter(f, pc.FIELDS)
+                out = csv.DictWriter(f, pc.CHECK_FIELDS)
                 out.writeheader()
                 out.writerow({"pose": "side45", "repeat": 1, "side": "Left", "ok": 0})
                 out.writerow({"pose": "side45", "repeat": 1, "side": "Right", "ok": 1})

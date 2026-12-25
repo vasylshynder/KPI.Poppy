@@ -11,18 +11,14 @@
 | `voice_commands.py` | Розпізнавання голосових команд (окремий потік), можна тестувати окремо |
 | `poppy_voice.py` | `hand_tracker.py` + голос: режими follow / paused / pose / wave |
 | `list_cameras.py` | Пошук робочої камери |
-| `record_session.py` | Запис поз окремими кліпами: лише 5 с утримання, без переходів |
-| `record_session2.py` | Суцільний запис сесії разом із переходами між позами (час установлення, затримка) |
-| `split_session.py` | Ріже запис `record_session2.py` на кліпи для `replay.py` |
-| `pose_check.py` | Чи правильно показано пози, за однією камерою → `pose_check.csv`, `pose_check.jpg` |
-| `test_pose_check.py` | Тести `pose_check.py` |
+| `session.py` | Сесія учасника: суцільний запис із переходами → нарізка на кліпи для `replay.py` → перевірка поз (`pose_check.csv`, `pose_check.jpg`) |
+| `test_pose_check.py` | Тести перевірки поз |
 | `test_calibration.py` | Тести калібрування (без камери й робота) |
 | `side_reference.py` | Не використовується (від другої камери відмовились 24.12). Еталонні кути (flex, лікоть) з бічного відео телефона, синхронізація за сигналом → `reference.csv` |
 | `test_side_reference.py` | Тести `side_reference.py` і еталону в `replay.py` |
 | `replay.py` | Проганяє кліпи через логіку `hand_tracker.py`, варіанти абляції → `results.csv` |
-| `test_session2.py` | Тести запису, нарізки й `set_language` (без камери, V-REP і мікрофона) |
+| `test_session.py` | Тести запису, нарізки й `set_language` (без камери, V-REP і мікрофона) |
 | `poppy_calib.json` | Збережене калібрування (створюється програмою) |
-| `hand_tracker_backup.py` | Попередня версія `hand_tracker.py` (без кутів моторів у вікні) |
 | `vosk-model-small-en-us-0.15`, `vosk-model-small-uk-v3-nano` | Моделі мови |
 | `*.task` | Моделі MediaPipe (завантажуються автоматично) |
 
@@ -57,20 +53,17 @@ cd 'D:\me\FICE\Nauchky\Poppy\poppy-humanoid-master\software'
 ## Запис і обробка вимірювань
 
 ```powershell
-# 1. суцільний запис (~4 хв за замовчуванням); --seed свій для кожного учасника
-.\.venv\Scripts\python.exe record_session2.py p1 light1_2m --camera 1 --backend msmf --seed 1 --lux 300 --distance-m 2 --camera-height-cm 130
+# 1. запис (~4 хв за замовчуванням), нарізка й перевірка поз; --seed свій для кожного учасника
+.\.venv\Scripts\python.exe session.py p1 light1_2m --camera 1 --backend msmf --seed 1 --lux 300 --distance-m 2 --camera-height-cm 130
 
-# 2. нарізка на кліпи (наявні не чіпає без --overwrite)
-.\.venv\Scripts\python.exe split_session.py p1 light1_2m
+# окремий крок ще раз: --only record | split | check (наявні кліпи не чіпає без --overwrite)
+.\.venv\Scripts\python.exe session.py p1 light1_2m --only split --overwrite
 
-# 3. перевірка поз, поки учасник поруч
-.\.venv\Scripts\python.exe pose_check.py p1 light1_2m
-
-# 4. усі варіанти абляції -> results.csv; з --robot повна система у V-REP -> results_robot.csv
+# 2. усі варіанти абляції -> results.csv; з --robot повна система у V-REP -> results_robot.csv
 .\.venv\Scripts\python.exe replay.py
 
-# тести; запис без камери: record_session2.py p1 test --dry-run video.avi
-.\.venv\Scripts\python.exe -m unittest -v test_session2
+# тести; запис без камери: session.py p1 test --dry-run video.avi
+.\.venv\Scripts\python.exe -m unittest -v test_session
 ```
 
 Клавіші запису (працюють, лише коли активне вікно `record`): після кожної пози запис чекає —
@@ -141,8 +134,8 @@ T-поза, руки вниз без фантомів, відведення вб
 3. Відео з камерою V-REP спереду і числами моторів у вікні — перевірити знаки.
 4. Поворот плеча `arm_z`.
 5. Пробні записи з камерою ноутбука: 21.12 (`data/trial/laptop`) і 24.12 (`data/trial/laptop2`, 26 з 29 поз правильні). Запис і нарізка працюють;
-   рухи вбік точні, вперед і згин ліктя занижені. `pose_check.py`
-   показав, що `side45` у `laptop` виконано неправильно (руки вперед), її не рахувати. Далі — записи учасників (згода на відео, коди `p1`…).
+   рухи вбік точні, вперед і згин ліктя занижені. Перевірка поз
+   показала, що `side45` у `laptop` виконано неправильно (руки вперед), її не рахувати. Далі — записи учасників (згода на відео, коди `p1`…).
 6. Скрипт метрик (MAE, тремтіння, час установлення, затримка, абляція) за `results.csv` і `_time.csv` — для наукової роботи.
 7. Git: закомітити поточну робочу версію.
 

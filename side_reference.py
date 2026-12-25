@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Еталонні кути з бічного відео: телефон знімає учасника збоку одночасно з record_session2.py.
+"""Еталонні кути з бічного відео: телефон знімає учасника збоку одночасно з session.py.
 Запуск: python side_reference.py p1 light1_2m --video side.mp4
 
 Синхронізація за сигналом ноутбука (1000 Гц), який чути на звуку телефонного відео.
@@ -20,7 +20,7 @@ import numpy as np
 from scipy import signal
 import hand_tracker as ht
 
-BEEP_HZ = 1000          # частота сигналу record_session2.beep_now
+BEEP_HZ = 1000          # частота сигналу session.beep_now
 AUDIO_SR = 16000
 BEEP_MIN_S = 0.1        # тон має тривати хоча б стільки (сигнал - 0,3 с)
 TRIM_S = 0.5            # відкидаємо з країв утримання: людина ще доводить руку

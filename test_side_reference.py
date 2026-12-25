@@ -7,8 +7,8 @@ from unittest import mock
 import cv2
 import numpy as np
 from scipy.io import wavfile
-import record_session2 as rs2
 import replay
+import session as rs2
 import side_reference as sr
 
 SR = sr.AUDIO_SR

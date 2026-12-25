@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Тести record_session2.py, split_session.py і set_language (без камери, V-REP і мікрофона).
-Запуск: python -m unittest -v test_session2     (або: pytest test_session2.py)"""
+"""Тести запису й нарізки в session.py і set_language (без камери, V-REP і мікрофона).
+Запуск: python -m unittest -v test_session     (або: pytest test_session.py)"""
 import csv, glob, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 import cv2
 import numpy as np
-import record_session2 as rs2
+import session as rs2
 import voice_commands
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,12 +53,12 @@ class SessionTest(unittest.TestCase):
         video = os.path.join(cls.cwd, "synthetic.avi")
         make_video(video)
         # 3 с синхронізації + 11 поз по 5 с = 58 с
-        cls.rec = run(cls.cwd, "record_session2.py", "p1", "full", "--dry-run", video,
+        cls.rec = run(cls.cwd, "session.py", "p1", "full", "--only", "record", "--dry-run", video,
                       "--repeats", "1", "--transition", "2", "--hold", "3", "--seed", "7",
                       "--lux", "300")
         # повна сесія довша за відео: воно закінчиться посеред пози
-        cls.rec_cut = run(cls.cwd, "record_session2.py", "p1", "cut", "--dry-run", video)
-        cls.split = run(cls.cwd, "split_session.py", "p1", "full")
+        cls.rec_cut = run(cls.cwd, "session.py", "p1", "cut", "--only", "record", "--dry-run", video)
+        cls.split = run(cls.cwd, "session.py", "p1", "full", "--only", "split")
         cls.folder = os.path.join(cls.cwd, "data", "p1", "full")
         cls.rows = read_csv(os.path.join(cls.folder, "session_frames.csv"))
         cls.clips = sorted(glob.glob(os.path.join(cls.cwd, "data", "*", "*", "*.avi")))
@@ -118,16 +118,16 @@ class SessionTest(unittest.TestCase):
     def test_split_keeps_existing(self):
         clip = self.clips[0]
         before = os.stat(clip).st_mtime_ns
-        self.assertEqual(run(self.cwd, "split_session.py", "p1", "full").returncode, 0)
+        self.assertEqual(run(self.cwd, "session.py", "p1", "full", "--only", "split").returncode, 0)
         self.assertEqual(os.stat(clip).st_mtime_ns, before)
         cache = clip[:-4] + "_full_raw.npy"
         open(cache, "w").close()
-        self.assertEqual(run(self.cwd, "split_session.py", "p1", "full", "--overwrite").returncode, 0)
+        self.assertEqual(run(self.cwd, "session.py", "p1", "full", "--only", "split", "--overwrite").returncode, 0)
         self.assertNotEqual(os.stat(clip).st_mtime_ns, before)
         self.assertFalse(os.path.exists(cache))             # старий кеш replay.py прибрано
 
     def test_record_refuses_overwrite(self):
-        p = run(self.cwd, "record_session2.py", "p1", "full", "--dry-run", "synthetic.avi")
+        p = run(self.cwd, "session.py", "p1", "full", "--only", "record", "--dry-run", "synthetic.avi")
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("уже існує", p.stderr)
 
@@ -222,6 +222,27 @@ class KeysTest(unittest.TestCase):
         self.assertEqual(self.count(rows, "rest", "1", "hold"), 10)
         self.assertEqual(self.count(rows, "front45", "1"), 0)
         self.assertGreater(self.count(rows, "front45", "0"), 0)
+
+
+class StepsTest(unittest.TestCase):
+    def steps(self, *args, started=True):
+        """Які кроки й у якому порядку виконає main()."""
+        done = []
+        with mock.patch.object(rs2, "record", lambda a: done.append("record") or started), \
+                mock.patch.object(rs2, "split", lambda a: done.append("split")), \
+                mock.patch.object(rs2, "check_session", lambda a: done.append("check")):
+            rs2.main(["p1", "x", *args])
+        return done
+
+    def test_all_steps_in_order(self):
+        self.assertEqual(self.steps(), ["record", "split", "check"])
+
+    def test_only_one_step(self):
+        for step in ("record", "split", "check"):
+            self.assertEqual(self.steps("--only", step), [step])
+
+    def test_quit_before_recording(self):
+        self.assertEqual(self.steps(started=False), ["record"])
 
 
 class PlanTest(unittest.TestCase):

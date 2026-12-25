@@ -84,16 +84,14 @@ python -m venv .venv
 Порядок дій:
 
 ```powershell
-# 1. запис сесії: програма веде учасника по позах (свій --seed для кожного учасника)
-.\.venv\Scripts\python.exe record_session2.py p1 light1_2m --camera 0 --backend msmf --seed 1 --lux 300 --distance-m 2 --camera-height-cm 130
+# 1. запис сесії (свій --seed для кожного учасника), нарізка на кліпи й перевірка поз
+.\.venv\Scripts\python.exe session.py p1 light1_2m --camera 0 --backend msmf --seed 1 --lux 300 --distance-m 2 --camera-height-cm 130
 
-# 2. нарізка запису на кліпи, по одному на позу
-.\.venv\Scripts\python.exe split_session.py p1 light1_2m
+# окремий крок ще раз, без нового запису
+.\.venv\Scripts\python.exe session.py p1 light1_2m --only split --overwrite
+.\.venv\Scripts\python.exe session.py p1 light1_2m --only check
 
-# 3. чи правильно показано пози -> pose_check.csv, pose_check.jpg
-.\.venv\Scripts\python.exe pose_check.py p1 light1_2m
-
-# 4. обробка всіх кліпів з усіма варіантами абляції -> results.csv
+# 2. коли записано всіх: обробка кліпів з усіма варіантами абляції -> results.csv
 #    з --robot - повна система в симуляторі -> results_robot.csv
 .\.venv\Scripts\python.exe replay.py
 ```
@@ -103,8 +101,8 @@ python -m venv .venv
 
 ### Перевірка поз
 
-Люди показують пози приблизно або плутають їх. `pose_check.py` перевіряє це за тією самою камерою
-спереду, друга не потрібна. Запускайте одразу після нарізки, поки учасник поруч і позу можна перезняти.
+Люди показують пози приблизно або плутають їх. Тому `session.py` одразу після запису
+перевіряє їх за тією самою камерою спереду, друга не потрібна. Перегляньте результат, поки учасник поруч.
 
 | Пози | Що перевіряється | `kind` |
 |---|---|---|
@@ -180,13 +178,10 @@ R посеред пози починає її заново. Замість R м�
 | `poppy_voice.py` | `hand_tracker.py` + голосові команди |
 | `voice_commands.py` | Розпізнавання голосу; можна запускати окремо для перевірки |
 | `list_cameras.py` | Пошук робочої камери |
-| `record_session2.py` | Запис сесії з переходами між позами |
-| `split_session.py` | Нарізка сесії на кліпи |
+| `session.py` | Сесія учасника: запис, нарізка на кліпи, перевірка поз |
 | `replay.py` | Обробка кліпів, варіанти абляції |
-| `pose_check.py` | Перевірка, чи правильно показано пози (одна камера) |
 | `side_reference.py` | Не використовується: еталонні кути з другої, бічної камери |
-| `record_session.py` | Старий запис окремими кліпами, без переходів |
-| `test_session2.py` | Тести запису й нарізки (без камери, симулятора й мікрофона) |
+| `test_session.py` | Тести запису й нарізки (без камери, симулятора й мікрофона) |
 | `test_pose_check.py` | Тести перевірки поз |
 | `test_calibration.py` | Тести калібрування |
 | `test_side_reference.py` | Тести бічного еталону й синхронізації за сигналом |
@@ -197,7 +192,7 @@ R посеред пози починає її заново. Замість R м�
 Тести:
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v test_session2 test_pose_check test_calibration test_side_reference
+.\.venv\Scripts\python.exe -m unittest -v test_session test_pose_check test_calibration test_side_reference
 ```
 
 ## Відомі обмеження
