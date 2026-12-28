@@ -146,7 +146,7 @@ class SessionTest(unittest.TestCase):
 
 
 class KeysTest(unittest.TestCase):
-    def play(self, keys, frames=200, default=" "):
+    def play(self, keys, frames=200, default=" ", auto=None):
         """Пози rest, front45 по 1+1 с на 10 кадрах/с. keys: {номер кадру: клавіша},
         на решті кадрів - default (пробіл = у фазі wait одразу далі)."""
         with tempfile.TemporaryDirectory() as d:
@@ -155,7 +155,7 @@ class KeysTest(unittest.TestCase):
             _, done = rs2.run_session(
                 lambda: next(feed, None), lambda f: None, log,
                 [("rest", 1), ("front45", 1)], 1.0, 1.0,
-                lambda *_: ord(keys.get(len(log.rows) - 1, default)), lambda t: t)
+                lambda *_: ord(keys.get(len(log.rows) - 1, default)), lambda t: t, auto)
             log.close()
             rows = read_csv(log.path)
         self.assertEqual([int(r["frame_id"]) for r in rows], list(range(len(rows))))
@@ -182,6 +182,28 @@ class KeysTest(unittest.TestCase):
         self.assertFalse(done)
         self.assertEqual({r["phase"] for r in rows[30:]}, {"wait"})
         self.assertFalse(any(r["pose"] for r in rows))
+
+    def test_auto_continues_without_keys(self):
+        """--auto: пози йдуть самі, кожне очікування триває auto секунд, мітки поз ті самі."""
+        rows, done = self.play({}, default="\0", auto=2.0)
+        self.assertTrue(done)
+        self.assertEqual(sum(r["phase"] == "wait" for r in rows), 3 * 21)
+        for pose in ("rest", "front45"):
+            self.assertEqual(self.count(rows, pose, "1", "hold"), 10)
+            self.assertEqual(self.count(rows, pose, "0"), 0)
+
+    def test_auto_pause_and_retry(self):
+        rows, _ = self.play({}, default="\0", auto=2.0)
+        wait = self.first(rows, "front45", "transition") - 5          # відлік після rest
+        paused, done = self.play({wait: "p"}, default="\0", auto=2.0)
+        self.assertFalse(done)                                        # стоїть, доки не Enter
+        self.assertEqual(self.count(paused, "front45", "1"), 0)
+        resumed, done = self.play({wait: "p", wait + 40: "\r"}, default="\0", auto=2.0)
+        self.assertTrue(done)                                         # далі відлік знову працює
+        again, done = self.play({wait: "r"}, default="\0", auto=2.0)
+        self.assertTrue(done)
+        self.assertEqual(self.count(again, "rest", "0", "hold"), 10)
+        self.assertEqual(self.count(again, "rest", "1", "hold"), 10)
 
     def test_retry_during_pose(self):
         rows, _ = self.play({})

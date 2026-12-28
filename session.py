@@ -12,6 +12,7 @@
 Після кожної пози запис чекає: Enter або пробіл - далі, R або Backspace - ще раз цю позу,
 Q або Esc - зберегти й вийти. R / Backspace посеред пози - почати її заново.
 Клавіші працюють, лише коли активне вікно "record" (клацніть по ньому мишкою).
+З --auto 8 наступна поза починається сама через 8 с; P - зупинити відлік (далі - Enter).
 
 2. split - ріже запис на кліпи <pose>_r<repeat>.avi + _time.csv для replay.py.
 Кліп = transition + hold однієї спроби, лише valid=1. raw/session.avi лишається.
@@ -78,6 +79,7 @@ YELLOW, RED, GREEN = (0, 255, 255), (0, 0, 255), (0, 255, 0)
 CONTINUE = {ord(" "), 13}
 RETRY = {ord("r"), ord("R"), 8, 0xEA, 0xCA}
 QUIT = {ord("q"), ord("Q"), 27, 0xE9, 0xC9}
+PAUSE = {ord("p"), ord("P"), 0xE7, 0xC7}      # p / з: зупинити відлік --auto
 
 
 def pose_ua(pose):
@@ -140,15 +142,17 @@ class FrameLog:
         self._f.close()
 
 
-def run_session(read, write, log, plan, transition, hold, show, beep):
+def run_session(read, write, log, plan, transition, hold, show, beep, auto=None):
     """Головний цикл. read() -> (кадр, t_mono, t_wall) або None; show(кадр, текст, колір) -> клавіша.
     Фази: sync (оплеск) -> wait -> [transition -> hold -> wait] для кожної пози.
     У wait запис триває, а програма чекає на клавішу: далі / ще раз / вийти.
+    auto - через скільки секунд wait продовжується сам, ніби натиснули Enter (None - лише за клавішею).
     Повертає (момент сигналу, чи пройдено всі пози)."""
     sync_t = None
     step, phase = 0, "sync"               # step - номер пози в plan
     phase_t = None                        # t_mono першого кадру фази
     start = end = None                    # frame_id першого кадру спроби і кадру після hold
+    paused = False                        # P: відлік auto зупинено до кінця цього wait
     finished = False                      # спробу пози step завершено (hold відстояно)
     length = {"sync": SYNC_SEC, "transition": transition, "hold": hold}
     try:
@@ -177,6 +181,9 @@ def run_session(read, write, log, plan, transition, hold, show, beep):
 
             name, n = pose_ua(plan[step][0]), f"{step + 1}/{len(plan)}"
             left = length.get(phase, 0) - (t - phase_t)
+            timer = ""                    # рядок із відліком замість звичайних підказок
+            if auto is not None and not paused:
+                timer = f"Старт через {max(0, auto - (t - phase_t)):.0f} с. P - пауза, "
             if phase == "sync":
                 key = show(frame, f"Плесніть у долоні! {left:.0f}", YELLOW)
             elif phase == "transition":
@@ -185,16 +192,22 @@ def run_session(read, write, log, plan, transition, hold, show, beep):
                 key = show(frame, f"{name} ТРИМАЙТЕ {left:.0f}\n{HINTS[plan[step][0]]}", RED)
             elif finished:
                 if step + 1 == len(plan):
-                    text = f"{name} готово ({n})\nEnter - завершити, R - ще раз"
+                    text = f"{name} готово ({n})\n{timer and timer.replace('Старт', 'Кінець')}Enter - завершити, R - ще раз"
                 else:
-                    text = prepare_text(step + 1, plan, "Далі") + f"Enter - почати, R - ще раз «{name}», Q - вийти"
+                    text = prepare_text(step + 1, plan, "Далі") + (
+                        timer + "R - ще раз, Q - вийти" if timer else
+                        f"Enter - почати, R - ще раз «{name}», Q - вийти")
                 key = show(frame, text, GREEN)
             else:
-                key = show(frame, prepare_text(step, plan) + "Enter - почати, Q - вийти", YELLOW)
+                key = show(frame, prepare_text(step, plan) + (timer or "Enter - почати, ") + "Q - вийти", YELLOW)
 
             if key in QUIT:
                 break
-            if phase == "wait" and key in CONTINUE:
+            if phase == "wait" and key in PAUSE:
+                paused = True
+            timeout = auto is not None and not paused and phase == "wait" and t - phase_t >= auto
+            if phase == "wait" and key not in RETRY and (key in CONTINUE or timeout):
+                paused = False
                 if finished:
                     if step + 1 == len(plan):
                         break
@@ -202,6 +215,7 @@ def run_session(read, write, log, plan, transition, hold, show, beep):
                 phase, phase_t, start, finished = "transition", None, len(log.rows), False
             elif key in RETRY and (phase in ("transition", "hold") or finished):
                 log.invalidate(start, end if finished else None)
+                paused = False
                 phase, phase_t, start, finished = "transition", None, len(log.rows), False
     finally:
         # q, кінець відео або збій посеред пози: незавершена спроба не придатна для вимірювань
@@ -353,7 +367,7 @@ def record(a):
     meta = {
         "participant": a.participant, "condition": a.condition, "seed": a.seed,
         "repeats": a.repeats, "pose_order": [{"pose": p, "repeat": r} for p, r in plan],
-        "hold_s": a.hold, "transition_s": a.transition,
+        "hold_s": a.hold, "transition_s": a.transition, "auto_s": a.auto,
         "sync_t_mono": None, "fps_measured": None, "fps_nominal": nominal,
         "frames": None, "completed": False, "dry_run": a.dry_run,
         "sound": not (a.no_sound or a.dry_run),
@@ -372,7 +386,7 @@ def record(a):
     log = FrameLog(frames_path)
     try:
         meta["sync_t_mono"], meta["completed"] = run_session(
-            read, writer.write, log, plan, a.transition, a.hold, show, beep)
+            read, writer.write, log, plan, a.transition, a.hold, show, beep, a.auto)
     finally:
         writer.release(); log.close(); cap.release()
         if not a.dry_run:
@@ -669,6 +683,8 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=0, help="порядок поз (той самий seed = той самий порядок)")
     ap.add_argument("--hold", type=float, default=5.0, help="утримання пози, с")
     ap.add_argument("--transition", type=float, default=3.0, help="перехід у позу, с")
+    ap.add_argument("--auto", type=float, metavar="СЕКУНДИ",
+                    help="починати наступну позу самостійно через стільки секунд, без Enter")
     ap.add_argument("--lux", type=float, help="освітленість на рівні грудей, лк")
     ap.add_argument("--distance-m", type=float)
     ap.add_argument("--camera-height-cm", type=float)
@@ -682,6 +698,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.hold <= 0 or a.transition <= 0 or a.repeats < 1:
         ap.error("--hold і --transition мають бути більші за 0, --repeats - не менше 1")
+
+    if a.auto is not None and a.auto <= 0:
+        ap.error("--auto має бути більше за 0")
 
     if a.only in (None, "record") and not record(a):
         return
