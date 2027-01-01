@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Тести metrics.py (без камери й MediaPipe). Запуск: python -m unittest -v test_metrics"""
+"""Тести metrics.py (без камери й MediaPipe). Запуск: python -m unittest -v tests.test_metrics"""
 import csv, os, tempfile, unittest
 import metrics
 

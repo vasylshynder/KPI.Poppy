@@ -12,17 +12,17 @@ voice_commands.py — голосові команди для Poppy (окреми
 
 Модель української мови (~75 МБ) скрипт спробує завантажити сам при першому
 запуску. Якщо не вийде — завантажте вручну vosk-model-small-uk-v3-nano.zip з
-https://alphacephei.com/vosk/models і розпакуйте поруч зі скриптом, щоб вийшла
-папка vosk-model-small-uk-v3-nano.
+https://alphacephei.com/vosk/models і розпакуйте, щоб вийшла
+папка models/vosk-model-small-uk-v3-nano.
 
 Запуск:
-    python voice_commands.py                 # слухати мікрофон
-    python voice_commands.py --list-devices  # показати мікрофони
-    python voice_commands.py --device 2      # вибрати мікрофон за номером
-    python voice_commands.py --keyboard      # без мікрофона: вводите текст руками
-    python voice_commands.py --lang en       # англійські команди (stop, start, wave...)
-    python voice_commands.py --debug         # також показувати почуте, що не є командою
-    python voice_commands.py --levels        # показувати гучність (перевірка мікрофона)
+    python -m movement_tracker.voice_commands                 # слухати мікрофон
+    python -m movement_tracker.voice_commands --list-devices  # показати мікрофони
+    python -m movement_tracker.voice_commands --device 2      # вибрати мікрофон за номером
+    python -m movement_tracker.voice_commands --keyboard      # без мікрофона: вводите текст руками
+    python -m movement_tracker.voice_commands --lang en       # англійські команди (stop, start, wave...)
+    python -m movement_tracker.voice_commands --debug         # також показувати почуте, що не є командою
+    python -m movement_tracker.voice_commands --levels        # показувати гучність (перевірка мікрофона)
 
 Вихід: Ctrl+C.
 """
@@ -37,7 +37,8 @@ import time
 import urllib.request
 import zipfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+from .paths import MODELS_DIR, model_path as find_model
+
 MODELS = {   # мова -> назва моделі Vosk (завантажується з alphacephei.com/vosk/models)
     "uk": "vosk-model-small-uk-v3-nano",
     "en": "vosk-model-small-en-us-0.15",
@@ -120,14 +121,15 @@ def ensure_model(path):
     zip_path = path + ".zip"
     print(f"Моделі немає. Завантажую {url} ...")
     try:
+        os.makedirs(MODELS_DIR, exist_ok=True)
         urllib.request.urlretrieve(url, zip_path)
         with zipfile.ZipFile(zip_path) as z:
-            z.extractall(HERE)
+            z.extractall(MODELS_DIR)
         os.remove(zip_path)
     except Exception as e:
         sys.exit(f"Не вдалося завантажити модель ({e}).\n"
                  f"Завантажте {name}.zip вручну з https://alphacephei.com/vosk/models\n"
-                 f"і розпакуйте в {HERE}")
+                 f"і розпакуйте в {MODELS_DIR}")
     if not os.path.isdir(path):
         sys.exit(f"Після розпакування немає папки {path}. Перевірте назву папки моделі.")
     return path
@@ -169,7 +171,7 @@ class VoiceCommands:
     """
 
     def __init__(self, model_path=None, device=None, debug=False, levels=False):
-        self.model_path = model_path or os.path.join(HERE, MODEL_NAME)
+        self.model_path = model_path or find_model(MODEL_NAME)
         self.device = device
         self.debug = debug          # друкувати почуті слова
         self.levels = levels        # друкувати гучність (діагностика мікрофона)
@@ -194,7 +196,7 @@ class VoiceCommands:
             native = int(sd.query_devices(self.device, "input")["default_samplerate"])
         except Exception as e:
             sys.exit(f"Мікрофон {self.device} не знайдено або це не вхідний пристрій ({e}).\n"
-                     "Подивіться список: python voice_commands.py --list-devices")
+                     "Подивіться список: python -m movement_tracker.voice_commands --list-devices")
         last_err = None
         for rate in (SAMPLE_RATE, native):
             try:

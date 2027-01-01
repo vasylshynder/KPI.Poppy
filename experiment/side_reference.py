@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Еталонні кути з бічного відео: телефон знімає учасника збоку одночасно з session.py.
-Запуск: python side_reference.py p1 light1_2m --video side.mp4
+Запуск: python experiment/side_reference.py p1 light1_2m --video side.mp4
 
 Синхронізація за сигналом ноутбука (1000 Гц), який чути на звуку телефонного відео.
 Якщо сигнал не знайдено, вкажіть вручну, на якій секунді відео він лунає: --beep-at 4.25.
@@ -18,6 +18,7 @@ import argparse, csv, json, os, re, subprocess, sys
 import cv2
 import numpy as np
 from scipy import signal
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # папка software
 from movement_tracker import detectors
 
 BEEP_HZ = 1000          # частота сигналу session.beep_now

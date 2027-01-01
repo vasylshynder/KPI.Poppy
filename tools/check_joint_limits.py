@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-test_joint_limits.py — перевірка, до якого кута Poppy у V-REP реально доходить рукою.
+check_joint_limits.py — перевірка, до якого кута Poppy у V-REP реально доходить рукою.
 
 Надсилає по черзі кути відведення вбік (shoulder_x), підняття вперед (shoulder_y)
 і згину ліктя (elbow_y) з тими самими знаками, що в hand_tracker.py,
 і порівнює команду з present_position. hand_tracker.py не змінюється.
 
 Запуск (з папки software, V-REP зі сценою Poppy має бути відкритий):
-    .\\.venv\\Scripts\\python.exe test_joint_limits.py
-    .\\.venv\\Scripts\\python.exe test_joint_limits.py --hold 3    # довше тримати кожну позу
-    .\\.venv\\Scripts\\python.exe test_joint_limits.py --only side # лише відведення вбік
+    .\\.venv\\Scripts\\python.exe tools\\check_joint_limits.py
+    .\\.venv\\Scripts\\python.exe tools\\check_joint_limits.py --hold 3    # довше тримати кожну позу
+    .\\.venv\\Scripts\\python.exe tools\\check_joint_limits.py --only side # лише відведення вбік
 """
 import argparse
+import os
+import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # папка software
 from movement_tracker import robot   # лише константи знаків; камера не відкривається
 
 TOLERANCE = 3.0   # °: більша різниця між командою і положенням = рука не дійшла

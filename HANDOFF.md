@@ -7,23 +7,20 @@
 
 | Файл | Що це |
 |---|---|
-| `hand_tracker.py` | Основна програма: камера → кути плеча й ліктя → мотори Poppy. З `--voice` слухає команди: режими follow / paused / pose / wave |
-| `movement_tracker/` | Частини `hand_tracker.py` (див. розділ про модулі нижче) |
-| `voice_commands.py` | Розпізнавання голосових команд (окремий потік), можна тестувати окремо |
-| `list_cameras.py` | Пошук робочої камери |
-| `session.py` | Сесія учасника: суцільний запис із переходами → нарізка на кліпи для `replay.py` → перевірка поз (`pose_check.csv`, `pose_check.jpg`) |
-| `test_pose_check.py` | Тести перевірки поз |
-| `test_voice.py` | Тести голосових режимів (без мікрофона, камери й робота) |
-| `test_calibration.py` | Тести калібрування (без камери й робота) |
-| `side_reference.py` | Використовується з 28.12 (транспортира немає). Еталонні кути (flex, лікоть) з бічного відео телефона, синхронізація за сигналом → `reference.csv` |
-| `side_sync.py` | Те саме, коли сигналу на бічному відео не чути, воно з уривків або з паузою: зсув шукає за рухом зап'ястя |
-| `test_side_sync.py` | Тести `side_sync.py` (без відео) |
-| `test_side_reference.py` | Тести `side_reference.py` і еталону в `replay.py` |
-| `replay.py` | Проганяє кліпи через логіку `hand_tracker.py`, варіанти абляції → `results.csv` |
-| `test_session.py` | Тести запису, нарізки й `set_language` (без камери, V-REP і мікрофона) |
-| `poppy_calib.json` | Збережене калібрування (створюється програмою) |
-| `vosk-model-small-en-us-0.15`, `vosk-model-small-uk-v3-nano` | Моделі мови |
-| `*.task` | Моделі MediaPipe (завантажуються автоматично) |
+| `hand_tracker.py` | Основна програма: камера → кути → мотори; з `--voice` слухає голосові команди |
+| `movement_tracker/` | Її частини: `detectors` (MediaPipe), `hands` (кисті), `angles` (кути), `calibration`, `robot` (мотори), `voice_commands` (розпізнавання голосу), `voice_control` (режими за голосом), `ui` (вікно, меню, термінал), `pipeline` (потоки камери й моделей), `paths` (де лежать файли) |
+| `experiment/session.py` | Сесія учасника: запис, нарізка на кліпи, перевірка поз |
+| `experiment/side_reference.py` | Еталонні кути з бічного відео, синхронізація за сигналом → `reference.csv` |
+| `experiment/side_sync.py` | Те саме, коли сигналу не чути, відео з уривків або з паузою: зсув за рухом зап'ястя |
+| `experiment/replay.py` | Обробка кліпів, варіанти абляції → `results.csv` |
+| `experiment/metrics.py` | Медіана, дрижання й похибка варіантів для таблиці експерименту → `measurements.csv` |
+| `tools/list_cameras.py` | Пошук робочої камери |
+| `tools/record_voice.py` | Запис голосових команд у WAV |
+| `tools/check_joint_limits.py` | Перевірка меж моторів у симуляторі (раніше `test_joint_limits.py`) |
+| `tests/` | Усі тести (без камери, мікрофона й робота) |
+| `data/` | Записи учасників (не в git) |
+| `poppy_calib.json` | Збережене калібрування |
+| `*.task`, `vosk-model-*` | Моделі MediaPipe і Vosk (не в git). Програма шукає їх у `models/`, потім у корені |
 
 ## Запуск
 
@@ -42,7 +39,7 @@ cd 'D:\me\FICE\Nauchky\Poppy\poppy-humanoid-master\software'
 .\.venv\Scripts\python.exe hand_tracker.py --camera 1 --backend msmf --calibrate
 
 # тест голосу окремо
-.\.venv\Scripts\python.exe voice_commands.py --device 3 --lang en --debug
+.\.venv\Scripts\python.exe -m movement_tracker.voice_commands --device 3 --lang en --debug
 ```
 
 Калібрування починається само через 5 с після запуску (`MENU_TIME`); `1` — одразу, `2` — взяти збережене; `--no-menu` — без меню, зі збереженим.
@@ -84,7 +81,7 @@ cd 'D:\me\FICE\Nauchky\Poppy\poppy-humanoid-master\software'
 Команда для наступних записів (`--auto 8`: пози йдуть самі, P — пауза, Enter потрібен лише на старті):
 
 ```powershell
-.\.venv\Scripts\python.exe session.py U3 2m_norm --camera 0 --backend msmf --seed 3 --auto 8 --distance-m 2 --camera-height-cm 125
+.\.venv\Scripts\python.exe experiment\session.py U3 2m_norm --camera 0 --backend msmf --seed 3 --auto 8 --distance-m 2 --camera-height-cm 125
 ```
 
 - Підключити зарядку: на батареї ноутбук засинає через 3 хв без клавіш, і камера вимикається.
@@ -92,10 +89,10 @@ cd 'D:\me\FICE\Nauchky\Poppy\poppy-humanoid-master\software'
 - Відео покласти в `data/<учасник>/<умова>/raw/` і порахувати еталон. Сигнал чути — `side_reference.py`, інакше `side_sync.py`:
 
 ```powershell
-.\.venv\Scripts\python.exe side_reference.py U3 2m_norm --video data\U3\2m_norm\raw\side.mov --arm Left
-.\.venv\Scripts\python.exe side_sync.py U3 2m_norm --video raw/side.mov                    # сигналу не чути
-.\.venv\Scripts\python.exe side_sync.py U3 2m_norm --video raw/a.mov raw/b.mov              # уривки
-.\.venv\Scripts\python.exe side_sync.py U3 2m_norm --video raw/a.mov@0-293.8 raw/a.mov@293.8-   # була пауза
+.\.venv\Scripts\python.exe experiment\side_reference.py U3 2m_norm --video data\U3\2m_norm\raw\side.mov --arm Left
+.\.venv\Scripts\python.exe experiment\side_sync.py U3 2m_norm --video raw/side.mov                    # сигналу не чути
+.\.venv\Scripts\python.exe experiment\side_sync.py U3 2m_norm --video raw/a.mov raw/b.mov              # уривки
+.\.venv\Scripts\python.exe experiment\side_sync.py U3 2m_norm --video raw/a.mov@0-293.8 raw/a.mov@293.8-   # була пауза
 ```
 
   Триває кілька хвилин. У темряві рух видно погано: вкажіть секунду сигналу вручну, `raw/side.mov=4.5`.
@@ -104,16 +101,16 @@ cd 'D:\me\FICE\Nauchky\Poppy\poppy-humanoid-master\software'
 
 ```powershell
 # 1. запис (~4 хв за замовчуванням), нарізка й перевірка поз; --seed свій для кожного учасника
-.\.venv\Scripts\python.exe session.py p1 light1_2m --camera 1 --backend msmf --seed 1 --lux 300 --distance-m 2 --camera-height-cm 130
+.\.venv\Scripts\python.exe experiment\session.py p1 light1_2m --camera 1 --backend msmf --seed 1 --lux 300 --distance-m 2 --camera-height-cm 130
 
 # окремий крок ще раз: --only record | split | check (наявні кліпи не чіпає без --overwrite)
-.\.venv\Scripts\python.exe session.py p1 light1_2m --only split --overwrite
+.\.venv\Scripts\python.exe experiment\session.py p1 light1_2m --only split --overwrite
 
 # 2. усі варіанти абляції -> results.csv; з --robot повна система у V-REP -> results_robot.csv
-.\.venv\Scripts\python.exe replay.py
+.\.venv\Scripts\python.exe experiment\replay.py
 
 # тести; запис без камери: session.py p1 test --dry-run video.avi
-.\.venv\Scripts\python.exe -m unittest -v test_session
+.\.venv\Scripts\python.exe -m unittest discover -s tests -t .
 ```
 
 Клавіші запису (працюють, лише коли активне вікно `record`). Без `--auto` після кожної пози запис чекає —
@@ -199,6 +196,12 @@ T-поза, руки вниз без фантомів, відведення вб
    показала, що `side45` у `laptop` виконано неправильно (руки вперед), її не рахувати. Далі — записи учасників (згода на відео, коди `p1`…).
 6. Метрики: MAE, тремтіння й абляція вже є (`metrics.py`); час установлення й затримка — ще ні.
 7. ~~Git: закомітити поточну робочу версію~~ — зроблено.
+
+## Папки (01.01.2027, гілка `split-hand-tracker`)
+
+Скрипти розкладено в `experiment/`, `tools/`, `tests/`. Запускати все з папки `software`.
+У `master` скрипти ще лежать у корені: там команди без `experiment\` (`session.py U3 ...`).
+Моделі лишаються в корені, доки `master` потрібен для записів U3 і U4; після злиття їх можна перенести в `models/`.
 
 ## `hand_tracker.py` розбито на модулі (01.01.2027, гілка `split-hand-tracker`)
 

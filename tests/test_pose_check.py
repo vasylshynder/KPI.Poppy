@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Тести перевірки поз у session.py і pose_ok у replay.py (без камери й MediaPipe).
-Запуск: python -m unittest -v test_pose_check"""
+Запуск: python -m unittest -v tests.test_pose_check"""
 import csv, math, os, tempfile, unittest
 from unittest import mock
 import numpy as np

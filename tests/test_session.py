@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Тести запису й нарізки в session.py і set_language (без камери, V-REP і мікрофона).
-Запуск: python -m unittest -v test_session     (або: pytest test_session.py)"""
+Запуск: python -m unittest -v tests.test_session"""
 import csv, glob, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 import cv2
 import numpy as np
 import session as rs2
-import voice_commands
+from movement_tracker import voice_commands
+from tests import EXPERIMENT
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 FPS, SECONDS = 30, 60
 
 
@@ -24,7 +24,7 @@ def make_video(path):
 
 
 def run(cwd, script, *args):
-    return subprocess.run([sys.executable, os.path.join(HERE, script), *args], cwd=cwd,
+    return subprocess.run([sys.executable, os.path.join(EXPERIMENT, script), *args], cwd=cwd,
                           capture_output=True, text=True, encoding="utf-8",
                           env={**os.environ, "PYTHONIOENCODING": "utf-8"})
 

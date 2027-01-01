@@ -13,7 +13,7 @@ try:
 except ImportError:
     sys.exit("Не встановлено mediapipe. Виконайте:  pip install mediapipe")
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # папка software: тут лежать *.task
+from .paths import MODELS_DIR, model_path
 
 
 # ----------------------------------------------------------------------------
@@ -35,8 +35,7 @@ def fix_label(label):
 
 MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
              "hand_landmarker/float16/1/hand_landmarker.task")
-MODEL_FILE = os.path.join(ROOT,
-                          "hand_landmarker.task")
+MODEL_FILE = model_path("hand_landmarker.task")
 
 
 # ----------------------------------------------------------------------------
@@ -63,6 +62,7 @@ class HandDetector:
 
             if not os.path.exists(MODEL_FILE):
                 print("Завантажую модель руки (~8 МБ)...")
+                os.makedirs(MODELS_DIR, exist_ok=True)
                 urllib.request.urlretrieve(MODEL_URL, MODEL_FILE)
             options = vision.HandLandmarkerOptions(
                 base_options=mp_python.BaseOptions(model_asset_path=MODEL_FILE),
@@ -112,8 +112,7 @@ class HandDetector:
 # ----------------------------------------------------------------------------
 POSE_MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
                   "pose_landmarker_full/float16/1/pose_landmarker_full.task")
-POSE_MODEL_FILE = os.path.join(ROOT,
-                               "pose_landmarker_full.task")   # full бачить глибину краще за lite
+POSE_MODEL_FILE = model_path("pose_landmarker_full.task")   # full бачить глибину краще за lite
 
 
 class PoseDetector:
@@ -132,6 +131,7 @@ class PoseDetector:
 
             if not os.path.exists(POSE_MODEL_FILE):
                 print("Завантажую модель пози (~9 МБ)...")
+                os.makedirs(MODELS_DIR, exist_ok=True)
                 urllib.request.urlretrieve(POSE_MODEL_URL, POSE_MODEL_FILE)
             options = vision.PoseLandmarkerOptions(
                 base_options=mp_python.BaseOptions(model_asset_path=POSE_MODEL_FILE),

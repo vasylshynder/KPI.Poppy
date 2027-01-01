@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Тести калібрування hand_tracker.py (без камери, звуку й робота).
-Запуск: python -m unittest -v test_calibration"""
+Запуск: python -m unittest -v tests.test_calibration"""
 import math, unittest
 from unittest import mock
 import numpy as np

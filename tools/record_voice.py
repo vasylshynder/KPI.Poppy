@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Запис команд у WAV. Запуск: python record_voice.py p1 laptop --device 3 --lang en"""
-import argparse, os, random, time, wave
+"""Запис команд у WAV. Запуск: python tools/record_voice.py p1 laptop --device 3 --lang en"""
+import argparse, os, random, sys, time, wave
 import sounddevice as sd
-import voice_commands as vc
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # папка software
+from movement_tracker import voice_commands as vc
 
 ap = argparse.ArgumentParser()
 ap.add_argument("person"); ap.add_argument("mic")

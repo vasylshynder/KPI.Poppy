@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Тести потоків камери й моделі (без камери, моделей і робота).
-Запуск: python -m unittest -v test_pipeline"""
+Запуск: python -m unittest -v tests.test_pipeline"""
 import threading, time, unittest
 import numpy as np
 from unittest import mock

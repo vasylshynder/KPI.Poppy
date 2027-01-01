@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Числа для таблиці експерименту з results.csv (спершу запустіть replay.py).
-  python metrics.py                                   # -> measurements.csv
-  python metrics.py --reference заміри.csv умови.csv  # ще й похибка кожного варіанта -> ablation.csv
+  python experiment/metrics.py                                   # -> measurements.csv
+  python experiment/metrics.py --reference заміри.csv умови.csv  # ще й похибка кожного варіанта -> ablation.csv
 --reference - аркуші «Заміри» й «Умови», завантажені з таблиці як CSV (потрібні «Еталон, °» і «Файл CSV»).
 
 Рахуються лише кадри утримання пози (phase = hold), де руку видно; за замовчуванням права рука.

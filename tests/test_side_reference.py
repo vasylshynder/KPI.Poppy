@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Тести side_reference.py і еталону в replay.py (без камери, телефона й MediaPipe).
-Запуск: python -m unittest -v test_side_reference"""
+Запуск: python -m unittest -v tests.test_side_reference"""
 import csv, json, math, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 import cv2

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Проганяє записи через логіку hand_tracker.py (файл не змінюється).
-  python replay.py                 # усі варіанти абляції -> results.csv, без V-REP
-  python replay.py --robot         # лише повна система, з V-REP -> results_robot.csv
-Покладіть поруч із hand_tracker.py."""
-import argparse, csv, glob, json, os, re, time as real_time
+  python experiment/replay.py                 # усі варіанти абляції -> results.csv, без V-REP
+  python experiment/replay.py --robot         # лише повна система, з V-REP -> results_robot.csv
+Запускайте з папки software: data/ і results.csv шукаються в поточній папці."""
+import argparse, csv, glob, json, os, re, sys, time as real_time
 import cv2
 import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # папка software
 from movement_tracker import angles, detectors, hands, robot
 from movement_tracker.calibration import CAL_ELBOW_MAX, CALIB
 

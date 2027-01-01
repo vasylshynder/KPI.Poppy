@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Тести side_sync.py (без відео). Запуск: python -m unittest -v test_side_sync"""
+"""Тести side_sync.py (без відео). Запуск: python -m unittest -v tests.test_side_sync"""
 import unittest
 import numpy as np
 import side_sync as s

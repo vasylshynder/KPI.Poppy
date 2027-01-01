@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Тести голосових режимів і фільтра команд (без мікрофона, камери й робота).
-Запуск: python -m unittest -v test_voice"""
+Запуск: python -m unittest -v tests.test_voice"""
 import json, unittest
 from unittest import mock
 from movement_tracker import robot, voice_control
-import voice_commands
+from movement_tracker import voice_commands
 
 
 class VoiceModesTest(unittest.TestCase):

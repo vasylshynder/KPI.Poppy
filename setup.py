@@ -13,7 +13,7 @@ def version():
 
 setup(name='poppy-humanoid',
       version=version(),
-      packages=find_packages(),
+      packages=find_packages(include=['poppy_humanoid*']),
 
       install_requires=['pypot >= 4.0.0'],
 

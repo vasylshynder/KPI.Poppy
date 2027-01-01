@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Еталон із бічного відео, коли side_reference.py сам не впорається: сигналу не чути, відео з уривків або з паузою.
-Запуск: python side_sync.py U1 3m_norm --video raw/a.mov raw/b.mov [--arm Left]
+Запуск: python experiment/side_sync.py U1 3m_norm --video raw/a.mov raw/b.mov [--arm Left]
 Відео - шляхи відносно data/<participant>/<condition>/ або повні.
 
 Зсув кожного відео шукаємо, зіставляючи висоту зап'ястя на ньому й на raw/session.avi: рух той самий.
@@ -13,6 +13,7 @@
 import argparse, csv, json, os, re, shutil, subprocess, sys, tempfile
 import cv2
 import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # папка software
 from movement_tracker import detectors
 import side_reference as sr
 

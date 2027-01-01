@@ -46,12 +46,12 @@ python -m venv .venv
 
 ```powershell
 # знайти номер камери (камера ноутбука зазвичай 0, DroidCam - 1)
-.\.venv\Scripts\python.exe list_cameras.py
+.\.venv\Scripts\python.exe tools\list_cameras.py
 
 # повторення рухів
 .\.venv\Scripts\python.exe hand_tracker.py --camera 0 --backend msmf
 
-# те саме + голосові команди (номер мікрофона: voice_commands.py --list-devices)
+# те саме + голосові команди (номер мікрофона: -m movement_tracker.voice_commands --list-devices)
 .\.venv\Scripts\python.exe hand_tracker.py --camera 0 --backend msmf --voice --voice-device 3
 
 # одразу калібрувати, без меню: виконуйте підказки у вікні (руки вниз, потім Т-поза)
@@ -96,20 +96,20 @@ python -m venv .venv
 
 ```powershell
 # 1. запис сесії (свій --seed для кожного учасника), нарізка на кліпи й перевірка поз
-.\.venv\Scripts\python.exe session.py p1 light1_2m --camera 0 --backend msmf --seed 1 --lux 300 --distance-m 2 --camera-height-cm 130
+.\.venv\Scripts\python.exe experiment\session.py p1 light1_2m --camera 0 --backend msmf --seed 1 --lux 300 --distance-m 2 --camera-height-cm 130
 
 # окремий крок ще раз, без нового запису
-.\.venv\Scripts\python.exe session.py p1 light1_2m --only split --overwrite
-.\.venv\Scripts\python.exe session.py p1 light1_2m --only check
+.\.venv\Scripts\python.exe experiment\session.py p1 light1_2m --only split --overwrite
+.\.venv\Scripts\python.exe experiment\session.py p1 light1_2m --only check
 
 # 2. коли записано всіх: обробка кліпів з усіма варіантами абляції -> results.csv
 #    з --robot - повна система в симуляторі -> results_robot.csv
-.\.venv\Scripts\python.exe replay.py
+.\.venv\Scripts\python.exe experiment\replay.py
 
 # 3. медіана й дрижання для таблиці експерименту -> measurements.csv
-.\.venv\Scripts\python.exe metrics.py
+.\.venv\Scripts\python.exe experiment\metrics.py
 #    похибка кожного варіанта за виміряним еталоном (аркуші таблиці, збережені як CSV) -> ablation.csv
-.\.venv\Scripts\python.exe metrics.py --reference заміри.csv умови.csv
+.\.venv\Scripts\python.exe experiment\metrics.py --reference заміри.csv умови.csv
 ```
 
 Для таблиці експерименту учасників називайте `U1`…`U4`, а умови `2m_norm` (база), `15dm_norm`, `3m_norm`,
@@ -198,28 +198,25 @@ R посеред пози починає її заново. Замість R м�
 | Файл | Призначення |
 |---|---|
 | `hand_tracker.py` | Основна програма: камера → кути → мотори; з `--voice` слухає голосові команди |
-| `movement_tracker/` | Частини `hand_tracker.py`: `detectors` (MediaPipe), `hands` (кисті), `angles` (кути), `calibration`, `robot` (мотори), `voice_control` (режими за голосом), `ui` (вікно, меню, термінал), `pipeline` (потоки камери й моделей) |
-| `voice_commands.py` | Розпізнавання голосу; можна запускати окремо для перевірки |
-| `list_cameras.py` | Пошук робочої камери |
-| `session.py` | Сесія учасника: запис, нарізка на кліпи, перевірка поз |
-| `replay.py` | Обробка кліпів, варіанти абляції |
-| `metrics.py` | Медіана, дрижання й похибка варіантів для таблиці експерименту |
-| `side_reference.py` | Не використовується: еталонні кути з другої, бічної камери |
-| `test_session.py` | Тести запису й нарізки (без камери, симулятора й мікрофона) |
-| `test_pose_check.py` | Тести перевірки поз |
-| `test_voice.py` | Тести голосових режимів (без мікрофона, камери й робота) |
-| `test_calibration.py` | Тести калібрування |
-| `test_pipeline.py` | Тести потоків камери й моделей |
-| `test_metrics.py` | Тести `metrics.py` |
-| `test_side_reference.py` | Тести бічного еталону й синхронізації за сигналом |
-| `test_joint_limits.py` | Перевірка меж моторів у симуляторі |
+| `movement_tracker/` | Її частини: `detectors` (MediaPipe), `hands` (кисті), `angles` (кути), `calibration`, `robot` (мотори), `voice_commands` (розпізнавання голосу), `voice_control` (режими за голосом), `ui` (вікно, меню, термінал), `pipeline` (потоки камери й моделей), `paths` (де лежать файли) |
+| `experiment/session.py` | Сесія учасника: запис, нарізка на кліпи, перевірка поз |
+| `experiment/side_reference.py` | Еталонні кути з бічного відео, синхронізація за сигналом → `reference.csv` |
+| `experiment/side_sync.py` | Те саме, коли сигналу не чути, відео з уривків або з паузою: зсув за рухом зап'ястя |
+| `experiment/replay.py` | Обробка кліпів, варіанти абляції → `results.csv` |
+| `experiment/metrics.py` | Медіана, дрижання й похибка варіантів для таблиці експерименту → `measurements.csv` |
+| `tools/list_cameras.py` | Пошук робочої камери |
+| `tools/record_voice.py` | Запис голосових команд у WAV |
+| `tools/check_joint_limits.py` | Перевірка меж моторів у симуляторі (раніше `test_joint_limits.py`) |
+| `tests/` | Усі тести (без камери, мікрофона й робота) |
+| `data/` | Записи учасників (не в git) |
 | `poppy_calib.json` | Збережене калібрування |
+| `*.task`, `vosk-model-*` | Моделі MediaPipe і Vosk (не в git). Програма шукає їх у `models/`, потім у корені |
 | `poppy_humanoid/` | Пакет Poppy Humanoid: конфігурація робота, сцена V-REP, примітиви |
 
 Тести:
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v test_session test_pose_check test_calibration test_voice test_side_reference test_metrics
+.\.venv\Scripts\python.exe -m unittest discover -s tests -t .
 ```
 
 ## Відомі обмеження

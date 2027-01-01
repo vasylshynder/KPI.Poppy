@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Сесія вимірювань одного учасника: запис -> нарізка на кліпи -> перевірка поз, однією командою.
-Запуск: python session.py p1 light1_2m --camera 1 --backend msmf --seed 1
+Запуск: python experiment/session.py p1 light1_2m --camera 1 --backend msmf --seed 1
 Окремий крок ще раз, для вже записаної сесії:
-  python session.py p1 light1_2m --only split --overwrite    # нарізати заново
-  python session.py p1 light1_2m --only check                # лише перевірка поз
+  python experiment/session.py p1 light1_2m --only split --overwrite    # нарізати заново
+  python experiment/session.py p1 light1_2m --only check                # лише перевірка поз
 Без звукового сигналу на старті: додайте --no-sound (плескати за підказкою на екрані).
-Без камери: python session.py p1 test --dry-run video.avi
+Без камери: python experiment/session.py p1 test --dry-run video.avi
 
 1. record - суцільний запис разом із переходами між позами (для часу встановлення й затримки).
 Після кожної пози запис чекає: Enter або пробіл - далі, R або Backspace - ще раз цю позу,
@@ -40,10 +40,11 @@ from datetime import datetime, timedelta
 from importlib import metadata
 import cv2
 import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # папка software
 from movement_tracker import angles
+from movement_tracker.paths import ROOT
 import replay
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 POSES = ["calib_rest", "calib_t", "rest", "front45", "front90", "front135",
          "side45", "side90", "side135", "elbow45", "elbow90"]
 FIELDS = ["frame_id", "t_mono", "t_wall", "pose", "repeat", "phase", "valid"]
@@ -227,7 +228,7 @@ def run_session(read, write, log, plan, transition, hold, show, beep, auto=None)
 def git_hash():
     """Короткий хеш коміту; "-dirty", якщо є незакомічені зміни (зокрема нові файли)."""
     def git(*args):
-        return subprocess.run(["git", *args], cwd=HERE, capture_output=True, text=True,
+        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
                               encoding="utf-8", check=True).stdout.strip()
     try:
         code = git("rev-parse", "--short", "HEAD")
@@ -242,7 +243,7 @@ def git_hash():
 
 
 def calib_hash():
-    path = os.path.join(HERE, "poppy_calib.json")
+    path = os.path.join(ROOT, "poppy_calib.json")
     if not os.path.exists(path):
         return None
     with open(path, "rb") as f:

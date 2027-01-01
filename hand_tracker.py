@@ -131,7 +131,7 @@ def main():
                 print(f"Калібрування {lbl}: нуль ліктя {c['elbow_rest']:.0f}°, "
                       f"нуль вперед {c['flex_rest']:.0f}°, T-поза вбік {c['abduct_t']:.0f}°")
         if args.voice:
-            import voice_commands      # лише тут: без --voice Vosk і мікрофон не потрібні
+            from movement_tracker import voice_commands      # лише тут: без --voice Vosk і мікрофон не потрібні
             voice_commands.set_language(args.voice_lang)
             voice = voice_commands.VoiceCommands(device=args.voice_device)
             voice.start()
