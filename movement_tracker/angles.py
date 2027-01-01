@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from .calibration import CALIB, apply_calibration
+from .calibration import CALIB, apply_calibration, forearm_bend
 
 
 # ----------------------------------------------------------------------------
@@ -40,6 +40,9 @@ CAL_DEADZONE = 8       # після калібрування нуль уже в�
 DEPTH_TRUST = 1.0      # наскільки вірити глибині (відстань до камери) від MediaPipe: 1 = повністю.
                        # Глибина з однієї камери шумна і "переводить" рухи вбік у рухи вперед. З моделлю lite
                        # тут було 0.5, але full точніша, а приглушення занижує рухи вперед.
+ELBOW_2D_DEADZONE = 15 # згин за довжиною передпліччя: менше - шум (довжина майже не змінюється)
+ELBOW_2D_FROM = 25     # плече підняте менше цього кута: лікоть за довжиною передпліччя в кадрі
+ELBOW_2D_TO = 40       # більше цього: лікоть за 3D-точками моделі; між ними - плавний перехід
 FRAME_MARGIN = 0.02    # точка ближче до краю кадру, ніж це, вважається поза кадром
 UP_BLEND_FROM = 150    # рука піднята вище цього кута: "вбік" починає плавно переходити в "вгору"
 UP_BLEND_TO = 175      # тут рука вже просто вгору
@@ -70,6 +73,17 @@ def point_ok(pose, idx):
     return pose["vis"][idx] >= MIN_VISIBILITY and _in_frame(pose["img"], idx)
 
 
+def _forearm(pose, s, e, wr):
+    """Передпліччя в кадрі (вбік, вниз, уздовж плечової кістки), у довжинах тулуба:
+    так воно не залежить від відстані до камери."""
+    img = np.asarray(pose["img"], dtype=float)[:, :2] * [pose.get("aspect", 4 / 3), 1.0]
+    torso = float(np.linalg.norm((img[11] + img[12]) / 2 - (img[23] + img[24]) / 2))
+    if torso <= 1e-6:
+        return None
+    fore = (img[wr] - img[e]) / torso
+    return float(fore[0]), float(fore[1]), float(np.dot(fore, _unit(img[e] - img[s])))
+
+
 def analyze_pose(pose, apply_cal=True):
     """
     Рахує кути рук людини в градусах.
@@ -79,6 +93,7 @@ def analyze_pose(pose, apply_cal=True):
       flex     — підняття руки вперед: 0 = вниз, 90 = вперед, 180 = вгору;
       abduct   — відведення вбік:     0 = вниз, 90 = вбік;
       elbow    — згин ліктя:          0 = рука пряма, 90 = зігнута під прямим кутом;
+      forearm  — передпліччя в кадрі (_forearm) або None, якщо не видно стегон чи зап'ястя;
       elbow_px — де лікоть у кадрі (для малювання).
     """
     w, vis = pose["world"].copy(), pose["vis"]
@@ -125,6 +140,7 @@ def analyze_pose(pose, apply_cal=True):
             abduct = abduct * (1 - t)
         elbow = 180.0 - angle_at(w[s], w[e], w[wr])
         elbow_raw = elbow
+        forearm = _forearm(pose, s, e, wr) if wrist_ok and hips_ok else None
 
         # apply_cal=False -> сирі кути (для калібрування), без поправок
         if apply_cal:
@@ -137,6 +153,12 @@ def analyze_pose(pose, apply_cal=True):
             flex = _deadzone(flex, CAL_DEADZONE if calibrated else FLEX_DEADZONE)
             abduct = _deadzone(abduct, CAL_DEADZONE if calibrated else ABDUCT_DEADZONE)
             elbow = _deadzone(elbow, CAL_DEADZONE if calibrated else ELBOW_DEADZONE)
+            # Опущене плече: 3D-точки майже не відрізняють пряму руку від зігнутої на 45°,
+            # а передпліччя, зігнуте до камери, в кадрі помітно коротшає
+            bend = forearm_bend(person_side, forearm) if calibrated else None
+            if bend is not None and elev < ELBOW_2D_TO:
+                k = min(1.0, (ELBOW_2D_TO - elev) / (ELBOW_2D_TO - ELBOW_2D_FROM))
+                elbow = k * _deadzone(bend, ELBOW_2D_DEADZONE) + (1 - k) * elbow
         out[person_side] = {
             "visible": upper_ok and wrist_ok,
             "upper": upper_ok,
@@ -145,6 +167,7 @@ def analyze_pose(pose, apply_cal=True):
             "elbow": round(elbow, 1),
             "elbow_raw": round(elbow_raw, 1),
             "hips": hips_ok,
+            "forearm": forearm,
             "elbow_px": (float(pose["img"][e, 0]), float(pose["img"][e, 1])),
         }
     return out

@@ -54,6 +54,25 @@ def apply_calibration(label, flex, abduct, elbow):
     return flex, abduct, elbow
 
 
+def forearm_length(samples):
+    """Медіана довжини передпліччя за утримання пози; None - стегон не було видно."""
+    v = [math.hypot(f[0], f[1]) for f in samples if f is not None]
+    return float(np.median(v)) if v else None
+
+
+def forearm_bend(label, forearm):
+    """Згин ліктя опущеної руки за тим, наскільки коротшим стало передпліччя в кадрі.
+    Кисть вище ліктя (уздовж плеча - від'ємне) дає більше 90°.
+    None - немає даних (не видно стегон або калібрування збережене старою версією)."""
+    c = CALIB[label]
+    if forearm is None or not c.get("fore_rest") or not c.get("fore_t"):
+        return None
+    length = math.hypot(forearm[0], forearm[1])
+    vert = (forearm[1] / length) ** 2 if length > 1e-6 else 1.0     # 1 = униз, 0 = убік (Т-поза)
+    full = c["fore_rest"] * vert + c["fore_t"] * (1 - vert)
+    return math.degrees(math.acos(max(-1.0, min(1.0, forearm[2] / max(full, length)))))
+
+
 SOUND = True   # False (--no-sound) - без сигналів, лише підказки на екрані
 
 
@@ -87,6 +106,8 @@ class Calibrator:
         self._ok = False
         self._rest = {}
         self._samples = {"Left": [], "Right": []}
+        self._fore = {"Left": [], "Right": []}
+        self._fore_rest = {}
 
     @property
     def text(self):
@@ -121,6 +142,7 @@ class Calibrator:
     def _enter(self, stage, now, beeps=0):
         self.stage, self._t0 = stage, now
         self._samples = {"Left": [], "Right": []}
+        self._fore = {"Left": [], "Right": []}
         if beeps:
             _beep(beeps)
 
@@ -131,6 +153,7 @@ class Calibrator:
             self._enter("rest", now, 1)
         elif self.stage == "rest" and passed >= self.STAGE_TIME:
             self._rest = self._medians()
+            self._fore_rest = {s: forearm_length(v) for s, v in self._fore.items()}
             self._enter("tprep", now, 2)
         elif self.stage == "tprep" and passed >= self.TPREP_TIME:
             self._enter("tpose", now, 1)
@@ -141,6 +164,7 @@ class Calibrator:
                 a = raw[label]
                 if a["visible"]:
                     self._samples[label].append((a["flex"], a["abduct"], a["elbow"]))
+                    self._fore[label].append(a.get("forearm"))
 
     def _medians(self):
         out = {}
@@ -165,7 +189,9 @@ class Calibrator:
                 bad.append(f"{names[label]}: не Т-поза")
             else:
                 good[label] = {"flex_rest": float(rf), "abduct_rest": float(ra),
-                               "elbow_rest": float(re_), "abduct_t": float(ta)}
+                               "elbow_rest": float(re_), "abduct_t": float(ta),
+                               "fore_rest": self._fore_rest.get(label),
+                               "fore_t": forearm_length(self._fore[label])}
                 continue
             print(f"\nКалібрування, {names[label]}: руки вниз лікоть {re_:.0f}°, вперед {rf:.0f}°; "
                   f"T-поза вбік {ta:.0f}°")

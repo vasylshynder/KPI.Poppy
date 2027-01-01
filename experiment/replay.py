@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # папка software
 from movement_tracker import angles, detectors, hands, robot
-from movement_tracker.calibration import CAL_ELBOW_MAX, CALIB
+from movement_tracker.calibration import CAL_ELBOW_MAX, CALIB, forearm_length
 
 class Clock:                      # hand_tracker бачить час запису, а не поточний
     now = 0.0
@@ -44,7 +44,15 @@ def detect(name, live_fps):
     """MediaPipe по відео; результат кешується, щоб не рахувати вдруге."""
     cache = cache_path(name)
     if os.path.exists(cache):
-        return np.load(cache, allow_pickle=True).tolist()
+        frames = np.load(cache, allow_pickle=True).tolist()
+        if any(fr["pose"] is not None and "aspect" not in fr["pose"] for fr in frames):    # старий кеш
+            cap = cv2.VideoCapture(name + ".avi")
+            w, h = cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+            cap.release()
+            for fr in frames:
+                if fr["pose"] is not None and w and h:
+                    fr["pose"]["aspect"] = w / h
+        return frames
     with open(name + "_time.csv") as f:
         times = [float(r["t"]) for r in csv.DictReader(f)]
     pose_det, hand_det = None, None
@@ -89,9 +97,9 @@ def phases(name):
 def calibration(folder, live_fps):
     """Калібрування учасника з утримання поз calib_rest і calib_t (без переходу, як у програмі).
     Рахується з поточним angles.DEPTH_TRUST: для іншої глибини нулі інші."""
-    med = {}
+    med, fore = {}, {}
     for stage in ("calib_rest", "calib_t"):
-        rows = {"Left": [], "Right": []}
+        rows, lens = {"Left": [], "Right": []}, {"Left": [], "Right": []}
         name = os.path.join(folder, stage + "_r1")
         phase = phases(name)
         for fr in detect(name, live_fps):
@@ -101,6 +109,8 @@ def calibration(folder, live_fps):
             for side, a in raw.items():
                 if a["visible"]:
                     rows[side].append((a["flex"], a["abduct"], a["elbow"]))
+                    lens[side].append(a.get("forearm"))
+        fore[stage] = {s: forearm_length(v) for s, v in lens.items()}
         med[stage] = {s: np.median(v, axis=0) for s, v in rows.items() if v}
     calib = {}
     for side, (rf, ra, re_) in med["calib_rest"].items():
@@ -111,7 +121,8 @@ def calibration(folder, live_fps):
             print(f"  УВАГА: калібрування {side} відхилено у {folder}")
             continue
         calib[side] = {"flex_rest": float(rf), "abduct_rest": float(ra),
-                       "elbow_rest": float(re_), "abduct_t": float(ta)}
+                       "elbow_rest": float(re_), "abduct_t": float(ta),
+                       "fore_rest": fore["calib_rest"][side], "fore_t": fore["calib_t"][side]}
     if angles.DEPTH_TRUST == DEFAULTS["DEPTH_TRUST"]:
         with open(os.path.join(folder, "calib.json"), "w") as f:
             json.dump(calib, f, indent=2)

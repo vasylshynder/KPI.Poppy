@@ -169,6 +169,7 @@ class PoseDetector:
             "world": np.array([[p.x, p.y, p.z] for p in world_lms], dtype=np.float32),
             "vis": np.array([getattr(p, "visibility", 1.0) or 0.0 for p in img_lms],
                             dtype=np.float32),
+            "aspect": frame_bgr.shape[1] / frame_bgr.shape[0],     # ширина / висота кадру
         }
 
     def close(self):

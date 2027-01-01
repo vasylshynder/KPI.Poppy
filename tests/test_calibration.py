@@ -116,6 +116,46 @@ class AnglesTest(unittest.TestCase):
         self.assertGreater(up["flex"], 165)
 
 
+class ForearmBendTest(unittest.TestCase):
+    """Опущене плече: лікоть рахується за довжиною передпліччя в кадрі."""
+    CAL = {s: dict(c, fore_rest=0.5, fore_t=0.4) for s, c in AnglesTest.CAL.items()}
+
+    def elbow(self, length, elev=10, hips=True, cal=None):
+        pose = arm_pose(elev, 0)
+        img = pose["img"] = np.full((33, 3), 0.5)
+        img[[11, 12], 1], img[[23, 24], 1] = 0.2, 0.6           # тулуб 0.4 висоти кадру
+        for el, wr in ((13, 15), (14, 16)):
+            img[el, 1], img[wr, 1] = 0.4, 0.4 + 0.4 * length
+        pose["world"][[15, 16], 1] = 0.3                        # зап'ястя вище стегон
+        if not hips:
+            pose["vis"][[23, 24]] = 0
+        with mock.patch.dict(calibration.CALIB, cal or self.CAL, clear=True):
+            return angles.analyze_pose(pose)["Left"]["elbow"]
+
+    def test_shorter_forearm_means_bent_elbow(self):
+        self.assertEqual(self.elbow(0.5), 0)
+        self.assertEqual(self.elbow(0.6), 0)
+        self.assertAlmostEqual(self.elbow(0.5 * math.cos(math.radians(45))), 45, delta=1)
+        self.assertGreater(self.elbow(0.05), 80)
+
+    def test_hand_above_elbow_is_more_than_90(self):
+        """Було: передпліччя знову довшає в кадрі, і згин помилково зменшувався."""
+        self.assertAlmostEqual(self.elbow(-0.5 * math.cos(math.radians(60))), 120, delta=1)
+        seq = [self.elbow(x) for x in np.arange(0.5, -0.5, -0.01)]
+        self.assertEqual(seq, sorted(seq))
+
+    def test_raised_arm_hidden_hips_and_old_file_use_the_model(self):
+        for kw in ({"elev": 60}, {"hips": False}):
+            self.assertEqual(self.elbow(0.25, **kw), self.elbow(0.5, **kw))
+        self.assertEqual(self.elbow(0.25, cal=AnglesTest.CAL), self.elbow(0.5, cal=AnglesTest.CAL))
+
+    def test_t_pose_length_for_sideways_forearm(self):
+        with mock.patch.dict(calibration.CALIB, self.CAL, clear=True):
+            self.assertAlmostEqual(calibration.forearm_bend("Left", (0.4, 0.0, 0.4)), 0, delta=1)
+            self.assertAlmostEqual(calibration.forearm_bend("Left", (0.0, 0.5, 0.5)), 0, delta=1)
+            self.assertIsNone(calibration.forearm_bend("Left", None))
+
+
 class NeedHandsTest(unittest.TestCase):
     def test_only_when_arm_is_hidden(self):
         arm = lambda *v: {s: {"upper": x} for s, x in zip(("Left", "Right"), v)}
