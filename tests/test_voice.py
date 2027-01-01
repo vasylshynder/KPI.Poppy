@@ -42,12 +42,36 @@ class VoiceModesTest(unittest.TestCase):
             self.say(before)
             self.say("wave", now=10.0)
             self.say("wave", now=11.0)          # друга команда лише подовжує помах
-            voice_control.wave_step(11.0 + voice_control.WAVE_TIME - 0.1)
+            down = 11.0 + voice_control.WAVE_RAISE + voice_control.WAVE_TIME
+            voice_control.wave_step(down - 0.1)
             self.assertEqual(voice_control.voice_state["mode"], "wave")
-            self.assertLess(robot.state.last_sent["r_shoulder_y"], -90)     # рука вгорі
-            voice_control.wave_step(11.0 + voice_control.WAVE_TIME + 0.1)
+            self.assertLess(robot.state.last_sent["r_elbow_y"], -60)        # передпліччя вгорі
+            voice_control.wave_step(down + 0.1)
+            self.assertEqual(robot.state.last_sent["r_elbow_y"], 0)
+            self.assertEqual(voice_control.voice_state["mode"], "wave")     # рука ще опускається
+            voice_control.wave_step(down + robot.MOVE_TIME + 0.1)
             self.assertEqual(voice_control.voice_state["mode"], after)
-            self.assertEqual(robot.state.last_sent["r_shoulder_y"], 0)
+
+    def test_wave_has_no_jumps(self):
+        """Було: рука підкидалась на 127° за один кадр. Махає лише лікоть."""
+        self.say("wave", now=10.0)
+        seen = []
+        for t in range(0, int((voice_control.WAVE_RAISE + voice_control.WAVE_TIME) * 30)):
+            if t == 60:
+                self.say("wave", now=10.0 + t / 30)     # повторна команда посеред помаху
+            voice_control.wave_step(10.0 + t / 30)
+            seen.append([robot.state.last_sent["r_" + j] for j in ("shoulder_x", "arm_z", "elbow_y")])
+        steps = [abs(a - b) for x, y in zip(seen, seen[1:]) for a, b in zip(x, y)]
+        self.assertLess(max(steps), 7)
+        self.assertEqual(seen[-1][:2], [-voice_control.WAVE_OUT, -90])
+
+    def test_interrupted_wave_untwists_the_shoulder(self):
+        for cmd in ("start", "home", "arms_up", "calibrate"):
+            self.say("wave", now=10.0)
+            voice_control.wave_step(12.0)
+            self.assertEqual(robot.state.last_sent["r_arm_z"], -90)
+            self.say(cmd)
+            self.assertEqual(robot.state.last_sent["r_arm_z"], 0, cmd)
 
 
 class FilterTest(unittest.TestCase):
