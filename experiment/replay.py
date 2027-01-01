@@ -198,9 +198,9 @@ def main():
                     CALIB.update(calibs[key])
                 reset()
                 if a.robot:
-                    for motor, pos in robot.DEFAULT_POSE.items():
-                        getattr(robot.state.poppy, motor).goto_position(pos, 1.0, wait=False)
-                    real_time.sleep(1.5)
+                    robot.set_pose(robot.DEFAULT_POSE)       # плавно, інакше Poppy падає
+                    real_time.sleep(robot.MOVE_TIME + 0.5)
+                    robot.state.reset()
                 start = real_time.perf_counter()
                 for fr in frames:
                     if a.robot:          # відтворюємо в реальному часі

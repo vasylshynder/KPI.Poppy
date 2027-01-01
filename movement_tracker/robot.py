@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """Керування Poppy: кути людини -> мотори, згладжування, положення за замовчуванням."""
+import threading
 import time
 from collections import deque
+from time import monotonic, sleep     # справжній час: replay.py підміняє time у цьому модулі
 
 import numpy as np
 
@@ -45,12 +47,16 @@ FOLLOW_X_RANGE = 0.40  # на скільки (частка кадру) відв�
 SMOOTH = 0.3           # згладжування 0..1 (менше = плавніше, але повільніше)
 SEND_EVERY = 0.05      # не частіше ніж раз на 50 мс надсилати команди
 MIN_STEP = 2.0         # не надсилати зміни менші за 2°
-MOVE_TIME = 1.0        # тривалість плавних рухів (default), сек
+MOVE_TIME = 2.0        # тривалість плавних рухів (home, arms up, default), сек
+MOVE_STEP = 0.02       # як часто плавний рух оновлює кут мотора, сек
 NO_HANDS_TIME = 1.0    # скільки секунд без рук/тіла до переходу в default
 ARM_HOLD_MAX = 2.0     # скільки секунд тримати невидиму руку; потім вона плавно опускається
 
 ARM_MOTORS = ("shoulder_y", "shoulder_x", "elbow_y")
 ANGLE_SMOOTH_N = 5     # скільки останніх кадрів усереднювати (медіана)
+
+
+_moves_lock = threading.Lock()
 
 
 class RobotState:
@@ -62,6 +68,7 @@ class RobotState:
         self.smooth = {}         # згладжені кути для режиму повторення
         self.hist = {}           # останні цілі для кожного мотора (для медіани)
         self.last_sent = {}      # останній надісланий кут для кожного мотора
+        self.moves = {}          # мотор -> (звідки, куди, коли почали, тривалість) плавного руху
         self.arm_seen_t = {}     # мотор -> коли востаннє бачили відповідну частину руки
         self.reset()
 
@@ -72,6 +79,8 @@ class RobotState:
         self.last_send_t = 0.0
         for d in (self.smooth, self.hist, self.last_sent, self.arm_seen_t):
             d.clear()
+        with _moves_lock:
+            self.moves.clear()
 
 
 state = RobotState()
@@ -81,16 +90,52 @@ def _clamp(v, lo, hi):
     return max(lo, min(hi, v))
 
 
+def _ease(move, now):
+    """Кут плавного руху в момент now: повільний початок і кінець (minimum jerk)."""
+    start, goal, t0, duration = move
+    u = _clamp((now - t0) / duration, 0, 1)
+    return start + (goal - start) * u ** 3 * (10 - 15 * u + 6 * u * u)
+
+
+def _run_moves():
+    """Потік плавних рухів: живе, доки є що рухати."""
+    while True:
+        with _moves_lock:
+            now = monotonic()
+            for motor, move in list(state.moves.items()):
+                getattr(state.poppy, motor).goal_position = round(_ease(move, now), 1)
+                if now - move[2] >= move[3]:
+                    del state.moves[motor]
+            if not state.moves:
+                return
+        sleep(MOVE_STEP)
+
+
 def send(motor, pos, smooth):
-    """smooth=True — плавний рух за MOVE_TIME; False — одразу (для повторення)."""
+    """smooth=True — плавний рух за MOVE_TIME; False — одразу (для повторення).
+
+    goto_position() з pypot тут не годиться: у V-REP рука проходила 150° за 0.2 с
+    за будь-якої тривалості, і Poppy падав."""
     state.last_sent[motor] = pos
     if state.poppy is None:          # режим без робота: лише запам'ятовуємо кут
         return
     m = getattr(state.poppy, motor)
-    if smooth:
-        m.goto_position(pos, MOVE_TIME, wait=False)
-    else:
-        m.goal_position = pos
+    with _moves_lock:
+        if smooth:
+            idle = not state.moves
+            state.moves[motor] = (m.goal_position, pos, monotonic(), MOVE_TIME)
+            if idle:
+                threading.Thread(target=_run_moves, daemon=True).start()
+        else:
+            state.moves.pop(motor, None)
+            m.goal_position = pos
+
+
+def _sent(motor, default):
+    """Де мотор зараз: посеред плавного руху - проміжний кут, інакше останній надісланий."""
+    with _moves_lock:
+        move = state.moves.get(motor)
+    return _ease(move, monotonic()) if move else state.last_sent.get(motor, default)
 
 
 def set_pose(pose):
@@ -173,7 +218,7 @@ def follow_arms(hands_data, pose_data, now):
             if now - state.arm_seen_t.get(name, now) > ARM_HOLD_MAX:
                 targets[name] = DEFAULT_POSE[name]
             else:
-                targets[name] = state.smooth.get(name, state.last_sent.get(name, DEFAULT_POSE[name]))
+                targets[name] = state.smooth.get(name, _sent(name, DEFAULT_POSE[name]))
             held.add(name)
             state.hist.pop(name, None)      # стара історія не змішається з новими кутами
 
@@ -187,7 +232,7 @@ def follow_arms(hands_data, pose_data, now):
 
     # згладжування, щоб робот не тремтів
     for motor, target in targets.items():
-        prev = state.smooth.get(motor, state.last_sent.get(motor, target))
+        prev = state.smooth.get(motor, _sent(motor, target))
         state.smooth[motor] = prev + SMOOTH * (target - prev)
 
     # надсилаємо не надто часто і лише помітні зміни
