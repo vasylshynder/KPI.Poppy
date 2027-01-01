@@ -47,7 +47,7 @@ from movement_tracker import calibration, robot
 from movement_tracker.angles import analyze_pose
 from movement_tracker.calibration import CALIB, Calibrator, load_calib
 from movement_tracker.detectors import WRIST, HandDetector, PoseDetector
-from movement_tracker.hands import MotionTracker, hold_hands, need_hands
+from movement_tracker.hands import HandSearch, MotionTracker, hold_hands
 from movement_tracker.pipeline import Pipeline
 from movement_tracker.ui import (WINDOW, draw_calib, draw_overlay, draw_pose, draw_voice,
                                  print_terminal, start_menu)
@@ -101,6 +101,7 @@ def main():
 
     detector = HandDetector(max_hands=args.hands)
     pose_detector = None if args.no_pose else PoseDetector()
+    hand_search = HandSearch(detector)
     motion = MotionTracker()
     calibrator = Calibrator()
     voice = None
@@ -109,7 +110,7 @@ def main():
         """Моделі й кути для одного кадру; працює в потоці моделі (див. pipeline.py)."""
         pose = pose_detector.process(frame) if pose_detector else None
         pose_data = analyze_pose(pose) if pose is not None else None
-        hands_raw = detector.process(frame) if need_hands(pose_data) else []
+        hands_raw = hand_search.process(frame, pose_data)
         return pose, pose_data, hands_raw
 
     pipeline = Pipeline(cap, process, mirror=not args.no_mirror)

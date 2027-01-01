@@ -10,6 +10,28 @@ def need_hands(pose_data):
     return not pose_data or not all(a["upper"] for a in pose_data.values())
 
 
+HANDS_EVERY = 2        # шукати кисті в кожному N-му кадрі (1 = у кожному); між пошуками - останні знайдені
+
+
+class HandSearch:
+    """Пошук кистей не в кожному кадрі: він довший за пошук тіла і вдвічі знижує FPS."""
+
+    def __init__(self, detector):
+        self._detector = detector
+        self._last = []
+        self._skipped = None       # скільки кадрів минуло від пошуку; None - ще не шукали
+
+    def process(self, frame, pose_data):
+        if not need_hands(pose_data):
+            self._last, self._skipped = [], None     # знову знадобляться - шукаємо одразу
+            return []
+        if self._skipped is None or self._skipped + 1 >= HANDS_EVERY:
+            self._last, self._skipped = self._detector.process(frame), 0
+        else:
+            self._skipped += 1
+        return self._last
+
+
 # ----------------------------------------------------------------------------
 # Відстеження руху зап'ястя
 # ----------------------------------------------------------------------------

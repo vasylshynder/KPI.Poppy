@@ -4,6 +4,8 @@
 Запуск: python -m unittest -v test_pipeline"""
 import threading, time, unittest
 import numpy as np
+from unittest import mock
+from movement_tracker import hands
 from movement_tracker.pipeline import Pipeline
 
 
@@ -77,6 +79,27 @@ class PipelineTest(unittest.TestCase):
         self.assertFalse(p.stop(timeout=0.1))
         gate.release()
         self.assertTrue(Pipeline(FakeCamera(1), lambda f: None).stop())      # не запускали
+
+
+class HandSearchTest(unittest.TestCase):
+    """Детектор повертає номер кадру, тож видно, коли справді шукали."""
+    HIDDEN = {"Left": {"upper": False}, "Right": {"upper": True}}
+    SEEN = {"Left": {"upper": True}, "Right": {"upper": True}}
+
+    def play(self, every, poses):
+        det = mock.Mock(); det.process.side_effect = lambda frame: [frame]
+        s = hands.HandSearch(det)
+        with mock.patch.object(hands, "HANDS_EVERY", every):
+            return [s.process(i, p) for i, p in enumerate(poses)]
+
+    def test_every_nth_frame_last_result_between(self):
+        for every, want in ((1, [0, 1, 2, 3, 4]), (2, [0, 0, 2, 2, 4]), (3, [0, 0, 0, 3, 3])):
+            self.assertEqual(self.play(every, [self.HIDDEN] * 5), [[w] for w in want])
+        self.assertEqual(self.play(2, [None] * 3), [[0], [0], [2]])
+
+    def test_search_at_once_when_arm_disappears(self):
+        h, s = self.HIDDEN, self.SEEN
+        self.assertEqual(self.play(3, [h, s, h, h, s, h]), [[0], [], [2], [2], [], [5]])
 
 
 if __name__ == "__main__":
