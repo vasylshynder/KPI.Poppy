@@ -5,20 +5,20 @@
 import math, unittest
 from unittest import mock
 import numpy as np
-import hand_tracker as ht
+from movement_tracker import angles, calibration, hands, robot, ui
 
 DOWN, T, BENT = (5.0, 10.0, 30.0), (5.0, 80.0, 28.0), (5.0, 10.0, 70.0)
 
 
 class CalibratorTest(unittest.TestCase):
     def setUp(self):
-        for target, value in ((ht, {"save_calib": mock.DEFAULT, "_beep": mock.DEFAULT}),):
+        for target, value in ((calibration, {"save_calib": mock.DEFAULT, "_beep": mock.DEFAULT}),):
             p = mock.patch.multiple(target, **value)
             self.mocks = p.start(); self.addCleanup(p.stop)
-        p = mock.patch.dict(ht.CALIB, clear=True); p.start(); self.addCleanup(p.stop)
-        p = mock.patch.object(ht.time, "time", lambda: self.now); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.dict(calibration.CALIB, clear=True); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(calibration.time, "time", lambda: self.now); p.start(); self.addCleanup(p.stop)
         self.now = 100.0
-        self.c = ht.Calibrator()
+        self.c = calibration.Calibrator()
         self.c.start()
 
     def play(self, pose, limit=120):
@@ -37,8 +37,8 @@ class CalibratorTest(unittest.TestCase):
     def test_success(self):
         seen = self.play(lambda st, n: T if st in ("tprep", "tpose") else DOWN)
         self.assertEqual(seen, ["prep", "rest", "tprep", "tpose", "idle"])
-        self.assertEqual(ht.CALIB["Left"]["abduct_t"], 80.0)
-        self.assertEqual(ht.CALIB["Right"]["elbow_rest"], 30.0)
+        self.assertEqual(calibration.CALIB["Left"]["abduct_t"], 80.0)
+        self.assertEqual(calibration.CALIB["Right"]["elbow_rest"], 30.0)
         self.mocks["save_calib"].assert_called_once()
         self.assertIn("готове", self.c.lines(self.now)[0])
         self.assertEqual(self.c.lines(self.now + 60), [])
@@ -47,27 +47,27 @@ class CalibratorTest(unittest.TestCase):
         """Перша спроба - без T-пози, друга правильна."""
         self.play(lambda st, n: T if n and st in ("tprep", "tpose") else DOWN)
         self.assertEqual(self.c._try, 2)
-        self.assertEqual(set(ht.CALIB), {"Left", "Right"})
+        self.assertEqual(set(calibration.CALIB), {"Left", "Right"})
 
     def test_gives_up_and_keeps_old(self):
-        ht.CALIB["Left"] = {"old": 1}
+        calibration.CALIB["Left"] = {"old": 1}
         for bad in (lambda st, n: DOWN, lambda st, n: None,
                     lambda st, n: T if st == "tpose" else BENT):
             self.c.start()
             self.play(bad)
-            self.assertEqual((self.c.stage, self.c._try), ("idle", ht.Calibrator.MAX_TRIES))
+            self.assertEqual((self.c.stage, self.c._try), ("idle", calibration.Calibrator.MAX_TRIES))
             self.assertIn("не вдалося", self.c.lines(self.now)[0])
-        self.assertEqual(ht.CALIB, {"Left": {"old": 1}})
+        self.assertEqual(calibration.CALIB, {"Left": {"old": 1}})
         self.mocks["save_calib"].assert_not_called()
 
     def test_moving_during_pause_does_not_matter(self):
         self.play(lambda st, n: {"tpose": T, "rest": DOWN}.get(st, BENT))
         self.assertEqual(self.c._try, 1)
-        self.assertEqual(ht.CALIB["Left"]["flex_rest"], 5.0)
+        self.assertEqual(calibration.CALIB["Left"]["flex_rest"], 5.0)
 
     def test_draw(self):
         frame = np.zeros((600, 800, 3), np.uint8)
-        ht.draw_calib(frame, self.c)
+        ui.draw_calib(frame, self.c)
         self.assertGreater(frame[:100].max(), 0)
         self.assertEqual(frame[200:].max(), 0)
 
@@ -89,8 +89,8 @@ class AnglesTest(unittest.TestCase):
            for s in ("Left", "Right")}
 
     def angles(self, elev, side):
-        with mock.patch.dict(ht.CALIB, self.CAL, clear=True):
-            a = ht.analyze_pose(arm_pose(elev, side))
+        with mock.patch.dict(calibration.CALIB, self.CAL, clear=True):
+            a = angles.analyze_pose(arm_pose(elev, side))
         self.assertEqual(a["Left"]["abduct"], a["Right"]["abduct"])
         return a["Left"]
 
@@ -119,19 +119,19 @@ class AnglesTest(unittest.TestCase):
 class NeedHandsTest(unittest.TestCase):
     def test_only_when_arm_is_hidden(self):
         arm = lambda *v: {s: {"upper": x} for s, x in zip(("Left", "Right"), v)}
-        self.assertFalse(ht.need_hands(arm(True, True)))
-        self.assertTrue(ht.need_hands(arm(True, False)))
-        self.assertTrue(ht.need_hands(None))
+        self.assertFalse(hands.need_hands(arm(True, True)))
+        self.assertTrue(hands.need_hands(arm(True, False)))
+        self.assertTrue(hands.need_hands(None))
 
 
 class NoWristTest(unittest.TestCase):
     """Зап'ястя не видно: плече рухається, лікоть 2 с тримається, потім випрямляється."""
 
     def setUp(self):
-        for d in (ht._smooth, ht._hist, ht._last_sent, ht._arm_seen_t):
+        for d in (robot.state.smooth, robot.state.hist, robot.state.last_sent, robot.state.arm_seen_t):
             p = mock.patch.dict(d, clear=True); p.start(); self.addCleanup(p.stop)
-        for p in (mock.patch.dict(ht.CALIB, clear=True), mock.patch.object(ht, "poppy", None),
-                  mock.patch.object(ht, "_last_send_t", 0.0)):
+        for p in (mock.patch.dict(calibration.CALIB, clear=True), mock.patch.object(robot.state, "poppy", None),
+                  mock.patch.object(robot.state, "last_send_t", 0.0)):
             p.start(); self.addCleanup(p.stop)
         self.now = 100.0
 
@@ -143,8 +143,8 @@ class NoWristTest(unittest.TestCase):
             pose["vis"][wr], pose["vis"][el] = wrist, elbow
         for _ in range(int(seconds * 20)):
             self.now += 0.05
-            ht.follow_arms([], ht.analyze_pose(pose), self.now)
-        return {j: abs(ht._last_sent[f"l_{j}"]) for j in ht.ARM_MOTORS}
+            robot.follow_arms([], angles.analyze_pose(pose), self.now)
+        return {j: abs(robot.state.last_sent[f"l_{j}"]) for j in robot.ARM_MOTORS}
 
     def test_shoulder_moves_elbow_holds(self):
         start = self.play(60, 2, bent=True)
@@ -162,11 +162,11 @@ class NoWristTest(unittest.TestCase):
 class RestCorrectionTest(unittest.TestCase):
     def test_fades_to_zero_at_90(self):
         """Нуль лишається нулем, 90° і вище не занижуються, між ними без стрибків і спадів."""
-        for rest in (0.0, 10.0, ht.CAL_ELBOW_MAX):
-            self.assertEqual(ht._minus_rest(rest, rest), 0)
-            self.assertEqual(ht._minus_rest(90.0, rest), 90)
-            self.assertEqual(ht._minus_rest(135.0, rest), 135)
-            v = [ht._minus_rest(a, rest) for a in np.arange(0, 180, 0.1)]
+        for rest in (0.0, 10.0, calibration.CAL_ELBOW_MAX):
+            self.assertEqual(calibration._minus_rest(rest, rest), 0)
+            self.assertEqual(calibration._minus_rest(90.0, rest), 90)
+            self.assertEqual(calibration._minus_rest(135.0, rest), 135)
+            v = [calibration._minus_rest(a, rest) for a in np.arange(0, 180, 0.1)]
             self.assertGreaterEqual(min(np.diff(v)), 0)
             self.assertLess(max(np.diff(v)), 0.25)
 
@@ -174,10 +174,10 @@ class RestCorrectionTest(unittest.TestCase):
 class MenuTest(unittest.TestCase):
     def test_choices(self):
         for calib, second in (({"Left": {}}, "saved"), ({}, "none")):
-            with mock.patch.dict(ht.CALIB, calib, clear=True):
-                items = ht.menu_items()
-            rects = ht.menu_rects(960, 540, 2)
-            pick = lambda key=255, click=None: ht.menu_choice(items, rects, key, click)
+            with mock.patch.dict(calibration.CALIB, calib, clear=True):
+                items = ui.menu_items()
+            rects = ui.menu_rects(960, 540, 2)
+            pick = lambda key=255, click=None: ui.menu_choice(items, rects, key, click)
             center = lambda r: ((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
             self.assertIsNone(pick())
             self.assertIsNone(pick(click=(5, 5)))            # клік повз кнопки
@@ -186,7 +186,7 @@ class MenuTest(unittest.TestCase):
             self.assertEqual(pick(click=center(rects[0])), "calibrate")
             self.assertEqual(pick(click=center(rects[1])), second)
             self.assertEqual(pick(27), "quit")
-            late = lambda key: ht.menu_choice(items, rects, key, None, left=0)
+            late = lambda key: ui.menu_choice(items, rects, key, None, left=0)
             self.assertEqual(late(255), "calibrate")         # час вийшов - калібруємо самі
             self.assertEqual(late(ord("2")), second)         # але натиснуте важливіше
 
@@ -195,9 +195,9 @@ class SoundTest(unittest.TestCase):
     def test_sound_is_optional(self):
         """Зі звуком _beep запускає потік із сигналом, з --no-sound - ні."""
         for sound in (True, False):
-            with mock.patch.object(ht, "SOUND", sound), \
-                    mock.patch.object(ht.threading, "Thread") as thread:
-                ht._beep(1)
+            with mock.patch.object(calibration, "SOUND", sound), \
+                    mock.patch.object(calibration.threading, "Thread") as thread:
+                calibration._beep(1)
             self.assertEqual(thread.called, sound)
 
 

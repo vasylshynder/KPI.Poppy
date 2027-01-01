@@ -7,33 +7,36 @@
 import argparse, csv, glob, json, os, re, time as real_time
 import cv2
 import numpy as np
-import hand_tracker as ht
+from movement_tracker import angles, detectors, hands, robot
+from movement_tracker.calibration import CAL_ELBOW_MAX, CALIB
 
 class Clock:                      # hand_tracker бачить час запису, а не поточний
     now = 0.0
     def time(self):
         return self.now
 clock = Clock()
-ht.time = clock
+detectors.time = robot.time = clock
 
 VARIANTS = {
     "full": {},
     "depth0.3": {"DEPTH_TRUST": 0.3}, "depth0.5": {"DEPTH_TRUST": 0.5}, "depth0.7": {"DEPTH_TRUST": 0.7},
     "no_calib": {},                # без калібрування; мертва зона 20/20/25° (як у програмі)
     "no_calib_dz8": {              # без калібрування, але мертва зона та сама, що в full
-        "FLEX_DEADZONE": ht.CAL_DEADZONE, "ABDUCT_DEADZONE": ht.CAL_DEADZONE,
-        "ELBOW_DEADZONE": ht.CAL_DEADZONE},
+        "FLEX_DEADZONE": angles.CAL_DEADZONE, "ABDUCT_DEADZONE": angles.CAL_DEADZONE,
+        "ELBOW_DEADZONE": angles.CAL_DEADZONE},
     "no_median": {"ANGLE_SMOOTH_N": 1},
     "no_deadzone": {"FLEX_DEADZONE": 0, "ABDUCT_DEADZONE": 0,
                     "ELBOW_DEADZONE": 0, "CAL_DEADZONE": 0},
     "k0.5": {"SMOOTH": 0.5}, "k0.7": {"SMOOTH": 0.7}, "k1.0": {"SMOOTH": 1.0},
 }
-DEFAULTS = {k: getattr(ht, k) for v in VARIANTS.values() for k in v}
+OWNER = {k: robot if k in ("SMOOTH", "ANGLE_SMOOTH_N") else angles      # модуль, де живе параметр
+         for v in VARIANTS.values() for k in v}
+DEFAULTS = {k: getattr(m, k) for k, m in OWNER.items()}
 JOINTS = ("shoulder_y", "shoulder_x", "elbow_y")
 
 def cache_path(name):
     """Кеш точок окремий для кожної моделі: p/rest_r1 -> p/rest_r1_full_raw.npy."""
-    model = os.path.basename(ht.POSE_MODEL_FILE).removesuffix(".task").removeprefix("pose_landmarker_")
+    model = os.path.basename(detectors.POSE_MODEL_FILE).removesuffix(".task").removeprefix("pose_landmarker_")
     return f"{name}_{model}_raw.npy"
 
 def detect(name, live_fps):
@@ -55,7 +58,7 @@ def detect(name, live_fps):
         due = max(due + 1.0 / live_fps, t)
         if pose_det is None:
             clock.now = 0.0
-            pose_det, hand_det = ht.PoseDetector(), ht.HandDetector()
+            pose_det, hand_det = detectors.PoseDetector(), detectors.HandDetector()
         clock.now = t
         frame = cv2.flip(frame, 1)  # як у hand_tracker.py
         frames.append({"frame": i, "t": t, "pose": pose_det.process(frame),
@@ -84,7 +87,7 @@ def phases(name):
 
 def calibration(folder, live_fps):
     """Калібрування учасника з утримання поз calib_rest і calib_t (без переходу, як у програмі).
-    Рахується з поточним ht.DEPTH_TRUST: для іншої глибини нулі інші."""
+    Рахується з поточним angles.DEPTH_TRUST: для іншої глибини нулі інші."""
     med = {}
     for stage in ("calib_rest", "calib_t"):
         rows = {"Left": [], "Right": []}
@@ -93,7 +96,7 @@ def calibration(folder, live_fps):
         for fr in detect(name, live_fps):
             if fr["pose"] is None or (phase and phase.get(fr["frame"]) != "hold"):
                 continue
-            raw = ht.analyze_pose(fr["pose"], apply_cal=False)
+            raw = angles.analyze_pose(fr["pose"], apply_cal=False)
             for side, a in raw.items():
                 if a["visible"]:
                     rows[side].append((a["flex"], a["abduct"], a["elbow"]))
@@ -103,20 +106,19 @@ def calibration(folder, live_fps):
         if side not in med["calib_t"]:
             continue
         ta = med["calib_t"][side][1]
-        if re_ > ht.CAL_ELBOW_MAX or rf > 35 or ta - ra < 40:      # ті самі перевірки, що в програмі
+        if re_ > CAL_ELBOW_MAX or rf > 35 or ta - ra < 40:      # ті самі перевірки, що в програмі
             print(f"  УВАГА: калібрування {side} відхилено у {folder}")
             continue
         calib[side] = {"flex_rest": float(rf), "abduct_rest": float(ra),
                        "elbow_rest": float(re_), "abduct_t": float(ta)}
-    if ht.DEPTH_TRUST == DEFAULTS["DEPTH_TRUST"]:
+    if angles.DEPTH_TRUST == DEFAULTS["DEPTH_TRUST"]:
         with open(os.path.join(folder, "calib.json"), "w") as f:
             json.dump(calib, f, indent=2)
     return calib
 
 def reset():
-    for d in (ht._smooth, ht._hist, ht._last_sent, ht._arm_seen_t, ht._last_hands):
-        d.clear()
-    ht._mode, ht._last_seen, ht._last_send_t = None, 0.0, 0.0
+    robot.state.reset()
+    hands._last_hands.clear()
 
 def nominal(pose):
     """Номінальний еталон з назви пози: [flex, abduct, elbow]."""
@@ -161,7 +163,7 @@ def main():
     a = ap.parse_args()
     if a.robot:
         from poppy_humanoid import PoppyHumanoid
-        ht.poppy = PoppyHumanoid(simulator="vrep", scene="keep-existing")
+        robot.state.poppy = PoppyHumanoid(simulator="vrep", scene="keep-existing")
     names = sorted(p[:-4] for p in glob.glob(os.path.join(a.data, "*", "*", "*.avi")))
     calibs = {}
     out_name = "results_robot.csv" if a.robot else "results.csv"
@@ -186,17 +188,17 @@ def main():
                 if a.robot and variant != "full":
                     continue
                 for k, v in DEFAULTS.items():
-                    setattr(ht, k, changes.get(k, v))
-                key = (folder, ht.DEPTH_TRUST)       # нулі залежать від глибини
+                    setattr(OWNER[k], k, changes.get(k, v))
+                key = (folder, angles.DEPTH_TRUST)       # нулі залежать від глибини
                 if key not in calibs:
                     calibs[key] = calibration(folder, a.fps)
-                ht.CALIB.clear()
+                CALIB.clear()
                 if not variant.startswith("no_calib"):
-                    ht.CALIB.update(calibs[key])
+                    CALIB.update(calibs[key])
                 reset()
                 if a.robot:
-                    for motor, pos in ht.DEFAULT_POSE.items():
-                        getattr(ht.poppy, motor).goto_position(pos, 1.0, wait=False)
+                    for motor, pos in robot.DEFAULT_POSE.items():
+                        getattr(robot.state.poppy, motor).goto_position(pos, 1.0, wait=False)
                     real_time.sleep(1.5)
                 start = real_time.perf_counter()
                 for fr in frames:
@@ -204,21 +206,21 @@ def main():
                         real_time.sleep(max(0, fr["t"] - (real_time.perf_counter() - start)))
                     clock.now = 1000.0 + fr["t"]
                     p = fr["pose"]
-                    data = ht.analyze_pose(p) if p is not None else None
-                    raw = ht.analyze_pose(p, apply_cal=False) if p is not None else None
-                    hands = [{"label": h["label"],
-                              "wrist": (float(h["points"][0, 0]), float(h["points"][0, 1]))}
-                             for h in fr["hands"]]
-                    ht.on_frame(ht.hold_hands(hands, clock.now), data)
+                    data = angles.analyze_pose(p) if p is not None else None
+                    raw = angles.analyze_pose(p, apply_cal=False) if p is not None else None
+                    hands_data = [{"label": h["label"],
+                                   "wrist": (float(h["points"][0, 0]), float(h["points"][0, 1]))}
+                                  for h in fr["hands"]]
+                    robot.on_frame(hands.hold_hands(hands_data, clock.now), data)
                     for side in ("Left", "Right"):
-                        m = ht._arm_side(side)
+                        m = robot.arm_side(side)
                         r, d = (raw or {}).get(side), (data or {}).get(side)
                         out.writerow([variant, person, condition, pose, rep, fr["frame"], fr["t"],
                             side, int(bool(d and d["visible"])), *ref[:3],
                             *([r["flex"], r["abduct"], r["elbow"]] if r else ["", "", ""]),
                             *([d["flex"], d["abduct"], d["elbow"]] if d else ["", "", ""]),
-                            *[ht._last_sent.get(f"{m}_{j}", "") for j in JOINTS],
-                            *[getattr(ht.poppy, f"{m}_{j}").present_position if a.robot else ""
+                            *[robot.state.last_sent.get(f"{m}_{j}", "") for j in JOINTS],
+                            *[getattr(robot.state.poppy, f"{m}_{j}").present_position if a.robot else ""
                               for j in JOINTS], ref[3],
                             pose_ok.get((pose, rep, side), ""), phase.get(fr["frame"], "")])
     print("Готово:", out_name)

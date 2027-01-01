@@ -15,20 +15,20 @@ test_joint_limits.py — перевірка, до якого кута Poppy у V
 import argparse
 import time
 
-import hand_tracker as ht   # лише константи знаків; камера не відкривається
+from movement_tracker import robot   # лише константи знаків; камера не відкривається
 
 TOLERANCE = 3.0   # °: більша різниця між командою і положенням = рука не дійшла
 
 # (назва, суглоб без l_/r_, знак для лівого, знак для правого, кути людини)
 TESTS = {
-    "side": ("shoulder_x", ht.L_SIDE_SIGN, ht.R_SIDE_SIGN, [45, 90, 105, 110, 120, 135]),
-    "fwd": ("shoulder_y", ht.SHOULDER_Y_SIGN, ht.SHOULDER_Y_SIGN, [45, 90, 135, 150]),
-    "elbow": ("elbow_y", ht.ELBOW_SIGN, ht.ELBOW_SIGN, [45, 90, 130, 145]),
+    "side": ("shoulder_x", robot.L_SIDE_SIGN, robot.R_SIDE_SIGN, [45, 90, 105, 110, 120, 135]),
+    "fwd": ("shoulder_y", robot.SHOULDER_Y_SIGN, robot.SHOULDER_Y_SIGN, [45, 90, 135, 150]),
+    "elbow": ("elbow_y", robot.ELBOW_SIGN, robot.ELBOW_SIGN, [45, 90, 130, 145]),
 }
 
 
 def go_home(poppy, move_time):
-    for motor, pos in ht.DEFAULT_POSE.items():
+    for motor, pos in robot.DEFAULT_POSE.items():
         getattr(poppy, motor).goto_position(pos, move_time, wait=False)
     time.sleep(move_time + 0.5)
 
@@ -48,8 +48,8 @@ def main():
         for joint in ("shoulder_x", "shoulder_y", "elbow_y"):
             m = getattr(poppy, f"{side}_{joint}")
             print(f"  {side}_{joint:11s} {getattr(m, 'angle_limit', '?')}")
-    print(f"У hand_tracker.py: SIDE_MAX={ht.SIDE_MAX}, ARM_UP={ht.ARM_UP}, "
-          f"ELBOW_MAX={ht.ELBOW_MAX}\n")
+    print(f"У movement_tracker/robot.py: SIDE_MAX={robot.SIDE_MAX}, ARM_UP={robot.ARM_UP}, "
+          f"ELBOW_MAX={robot.ELBOW_MAX}\n")
 
     go_home(poppy, args.move)
     rows = []

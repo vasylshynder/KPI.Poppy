@@ -40,7 +40,7 @@ from datetime import datetime, timedelta
 from importlib import metadata
 import cv2
 import numpy as np
-import hand_tracker as ht
+from movement_tracker import angles
 import replay
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -519,13 +519,13 @@ def unit(v):
 
 def arm_geometry(xy, person_side):
     """Геометрія руки на кадрі; xy - точки в пікселях. Довжини - у довжинах тулуба."""
-    mp_side = {"Left": "Right", "Right": "Left"}[person_side] if ht.SWAP_POSE else person_side
+    mp_side = {"Left": "Right", "Right": "Left"}[person_side] if angles.SWAP_POSE else person_side
     other = "Right" if mp_side == "Left" else "Left"
-    s, e, w = (xy[d[mp_side]] for d in (ht.P_SHOULDER, ht.P_ELBOW, ht.P_WRIST))
+    s, e, w = (xy[d[mp_side]] for d in (angles.P_SHOULDER, angles.P_ELBOW, angles.P_WRIST))
     torso = (xy[23] + xy[24]) / 2 - (xy[11] + xy[12]) / 2
     size, down = np.linalg.norm(torso) + 1e-9, unit(torso)
     out = np.array([-down[1], down[0]])
-    if np.dot(out, s - xy[ht.P_SHOULDER[other]]) < 0:
+    if np.dot(out, s - xy[angles.P_SHOULDER[other]]) < 0:
         out = -out
     deg = lambda v: float(np.degrees(np.arctan2(np.dot(v, out), np.dot(v, down))))
     bend = np.degrees(np.arccos(np.clip(np.dot(unit(e - s), unit(w - e)), -1, 1)))
@@ -595,10 +595,10 @@ def hold_geometry(base, fps):
     pixels = lambda f: f["pose"]["img"][:, :2] * [w, h]
     result = {}
     for side in ("Left", "Right"):
-        mp_side = {"Left": "Right", "Right": "Left"}[side] if ht.SWAP_POSE else side
-        need = (11, 12, 23, 24, ht.P_ELBOW[mp_side], ht.P_WRIST[mp_side])
+        mp_side = {"Left": "Right", "Right": "Left"}[side] if angles.SWAP_POSE else side
+        need = (11, 12, 23, 24, angles.P_ELBOW[mp_side], angles.P_WRIST[mp_side])
         geo = [arm_geometry(pixels(f), side) for f in frames
-               if all(ht._point_ok(f["pose"], i) for i in need)]
+               if all(angles.point_ok(f["pose"], i) for i in need)]
         if len(geo) >= MIN_FRAMES:
             result[side] = ({k: float(np.median([g[k] for g in geo])) for k in geo[0]}, len(geo))
     near = min(frames, key=lambda f: abs(f["frame"] - middle), default=None)

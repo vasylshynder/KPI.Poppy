@@ -72,7 +72,7 @@ class CheckTest(unittest.TestCase):
 
 class CacheTest(unittest.TestCase):
     def test_cache_depends_on_model(self):
-        with mock.patch.object(replay.ht, "POSE_MODEL_FILE", os.path.join("x", "pose_landmarker_lite.task")):
+        with mock.patch.object(replay.detectors, "POSE_MODEL_FILE", os.path.join("x", "pose_landmarker_lite.task")):
             lite = replay.cache_path("rest_r1")
         self.assertEqual(lite, "rest_r1_lite_raw.npy")
         self.assertEqual(replay.cache_path("rest_r1"), "rest_r1_full_raw.npy")
@@ -87,7 +87,7 @@ class CalibrationTest(unittest.TestCase):
             return {s: dict(zip(("flex", "abduct", "elbow"), raw[pose]), visible=True)
                     for s in ("Left", "Right")}
         with tempfile.TemporaryDirectory() as d, mock.patch.object(replay, "detect", detect), \
-                mock.patch.object(replay.ht, "analyze_pose", analyze):
+                mock.patch.object(replay.angles, "analyze_pose", analyze):
             return replay.calibration(d, 21.0)
 
     def test_straight_arm_accepted_bent_rejected(self):

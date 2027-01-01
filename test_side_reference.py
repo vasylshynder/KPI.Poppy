@@ -158,7 +158,7 @@ class EndToEndTest(unittest.TestCase):
         self.addCleanup(os.chdir, old)
         argv = ["side_reference.py", "p1", "c", "--video", self.video, *extra]
         with mock.patch.object(sys, "argv", argv), \
-                mock.patch.object(sr.ht, "PoseDetector", FakeDetector), \
+                mock.patch.object(sr.detectors, "PoseDetector", FakeDetector), \
                 mock.patch("builtins.print"):
             sr.main()
         with open(os.path.join(self.folder, "reference.csv"), encoding="utf-8") as f:

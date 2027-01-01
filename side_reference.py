@@ -18,7 +18,7 @@ import argparse, csv, json, os, re, subprocess, sys
 import cv2
 import numpy as np
 from scipy import signal
-import hand_tracker as ht
+from movement_tracker import detectors
 
 BEEP_HZ = 1000          # частота сигналу session.beep_now
 AUDIO_SR = 16000
@@ -163,7 +163,7 @@ def main():
     cap = cv2.VideoCapture(a.video)
     if not cap.isOpened():
         sys.exit(f"Не вдалося відкрити {a.video}")
-    det = ht.PoseDetector()
+    det = detectors.PoseDetector()
     samples = {key: [] for *_, key in side_win}
     mid = {}                              # кадр із середини утримання для side_check.jpg
     i = 0

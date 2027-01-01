@@ -136,8 +136,8 @@ class SessionTest(unittest.TestCase):
         name = os.path.join(self.folder, "front90_r1")
         fake = mock.Mock()
         fake.process.return_value = None
-        with mock.patch.object(replay.ht, "PoseDetector", return_value=fake), \
-                mock.patch.object(replay.ht, "HandDetector", return_value=fake):
+        with mock.patch.object(replay.detectors, "PoseDetector", return_value=fake), \
+                mock.patch.object(replay.detectors, "HandDetector", return_value=fake):
             frames = replay.detect(name, 21.0)
         for path in (replay.cache_path(name), name + "_landmarks.csv"):
             os.remove(path)

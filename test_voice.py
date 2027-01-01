@@ -4,21 +4,21 @@
 Запуск: python -m unittest -v test_voice"""
 import json, unittest
 from unittest import mock
-import hand_tracker as ht
+from movement_tracker import robot, voice_control
 import voice_commands
 
 
 class VoiceModesTest(unittest.TestCase):
     def setUp(self):
-        for d in (ht.voice_state, ht._last_sent, ht._smooth, ht._hist):
+        for d in (voice_control.voice_state, robot.state.last_sent, robot.state.smooth, robot.state.hist):
             p = mock.patch.dict(d); p.start(); self.addCleanup(p.stop)
-        ht.voice_state.update(mode="follow", before_wave="follow", wave_t0=0.0, text="")
-        ht._last_sent.clear()
+        voice_control.voice_state.update(mode="follow", before_wave="follow", wave_t0=0.0, text="")
+        robot.state.last_sent.clear()
         self.calibrator = mock.Mock()
 
     def say(self, cmd, now=0.0):
-        ht.handle_voice(cmd, cmd, self.calibrator, now)
-        return ht.voice_state["mode"]
+        voice_control.handle_voice(cmd, cmd, self.calibrator, now)
+        return voice_control.voice_state["mode"]
 
     def test_modes(self):
         for cmd, mode in (("stop", "paused"), ("start", "follow"), ("arms_up", "pose"),
@@ -32,22 +32,22 @@ class VoiceModesTest(unittest.TestCase):
 
     def test_poses(self):
         self.say("arms_up")
-        self.assertEqual(ht._last_sent["l_shoulder_y"], ht.ARM_UP)
+        self.assertEqual(robot.state.last_sent["l_shoulder_y"], robot.ARM_UP)
         self.say("home")
-        for motor, pos in ht.DEFAULT_POSE.items():
-            self.assertEqual(ht._last_sent[motor], pos)
+        for motor, pos in robot.DEFAULT_POSE.items():
+            self.assertEqual(robot.state.last_sent[motor], pos)
 
     def test_wave_returns_to_previous_mode(self):
         for before, after in (("start", "follow"), ("stop", "paused"), ("arms_up", "paused")):
             self.say(before)
             self.say("wave", now=10.0)
             self.say("wave", now=11.0)          # друга команда лише подовжує помах
-            ht.wave_step(11.0 + ht.WAVE_TIME - 0.1)
-            self.assertEqual(ht.voice_state["mode"], "wave")
-            self.assertLess(ht._last_sent["r_shoulder_y"], -90)     # рука вгорі
-            ht.wave_step(11.0 + ht.WAVE_TIME + 0.1)
-            self.assertEqual(ht.voice_state["mode"], after)
-            self.assertEqual(ht._last_sent["r_shoulder_y"], 0)
+            voice_control.wave_step(11.0 + voice_control.WAVE_TIME - 0.1)
+            self.assertEqual(voice_control.voice_state["mode"], "wave")
+            self.assertLess(robot.state.last_sent["r_shoulder_y"], -90)     # рука вгорі
+            voice_control.wave_step(11.0 + voice_control.WAVE_TIME + 0.1)
+            self.assertEqual(voice_control.voice_state["mode"], after)
+            self.assertEqual(robot.state.last_sent["r_shoulder_y"], 0)
 
 
 class FilterTest(unittest.TestCase):

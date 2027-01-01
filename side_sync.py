@@ -13,7 +13,7 @@
 import argparse, csv, json, os, re, shutil, subprocess, sys, tempfile
 import cv2
 import numpy as np
-import hand_tracker as ht
+from movement_tracker import detectors
 import side_reference as sr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -38,7 +38,7 @@ def parse_video(text):
 def wrist_trace(path, arm, start=0.0, end=float("inf")):
     """[(час відео, номер кадру, висота зап'ястя над стегном у довжинах тулуба)]."""
     sh, _, wr, hip = sr.ARMS[arm]
-    cap, det, out = cv2.VideoCapture(path), ht.PoseDetector(), []
+    cap, det, out = cv2.VideoCapture(path), detectors.PoseDetector(), []
     i = 0
     while cap.grab():
         t, n = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000, i
